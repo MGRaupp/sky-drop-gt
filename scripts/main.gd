@@ -441,8 +441,8 @@ func _resolve_car_collisions() -> void:
 						# Shove front rival forward & laterally out of the lane so player can pass!
 						var kick := -1.0 if (front.lateral <= rear.lateral) else 1.0
 						if not front.is_player:
-							front.speed_mps = minf(140.0, front.speed_mps + 9.0)
-							_shift_car_lat(front, kick * 1.45)
+							front.speed_mps = minf(126.0, front.speed_mps + 2.5)
+							_shift_car_lat(front, kick * 1.85)
 							front.ai_lane_target = clampf(front.lateral + kick * 2.6, -6.5, 6.5)
 						# Strictly cap player speed trim to at most 5.2 m/s (~11.6 MPH <= 15 MPH!)
 						if rear.is_player:

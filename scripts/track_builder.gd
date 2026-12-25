@@ -890,7 +890,6 @@ func _build_boost_pads() -> void:
 		var s0: float = float(deck["s_start"])
 		var s1: float = float(deck["s_end"])
 		var rs: float = float(deck["ramp_start"])
-		var did: int = int(deck["id"])
 		var pad_s := maxf(180.0, s0 + 240.0)
 		var limit := minf(rs - 80.0, minf(s1 - 120.0, TRACK_LENGTH - 180.0))
 		var idx := 0
@@ -909,8 +908,8 @@ func _build_boost_pads() -> void:
 				mi.position = pos
 				mi.rotation.y = atan2(-get_center_dx_ds(pad_s), 1.0)
 				_content_root.add_child(mi)
-				boost_pads.append({"s": pad_s, "lat": lat, "deck_id": did, "pos": pos})
-			pad_s += 580.0
+				boost_pads.append({"s": pad_s, "lat": lat, "y": py, "pos": pos, "deck_id": int(deck["id"])})
+			pad_s += 380.0
 			idx += 1
 
 func _build_diamonds() -> void:
@@ -919,7 +918,7 @@ func _build_diamonds() -> void:
 	dia_mat.albedo_color = Color(0.32, 0.96, 1.0)
 	dia_mat.emission_enabled = true
 	dia_mat.emission = Color(0.10, 0.86, 1.0)
-	dia_mat.emission_energy_multiplier = 2.4
+	dia_mat.emission_energy_multiplier = 2.3
 	dia_mat.metallic = 0.2
 	dia_mat.roughness = 0.08
 
@@ -931,25 +930,25 @@ func _build_diamonds() -> void:
 		var limit := minf(rs - 40.0, minf(s1 - 120.0, TRACK_LENGTH - 90.0))
 		var line_idx := 0
 		while ds < limit:
-			if not bool(get_loop_at_s(ds)["in_loop"]) and not bool(get_loop_at_s(ds + 40.0)["in_loop"]):
-				var lat: float = [-4.8, 0.0, 4.8][line_idx % 3]
-				if reverse_mode:
-					lat = -lat
-				for k in range(3):
-					var ks := ds + float(k) * 18.0
-					if ks >= limit or bool(get_loop_at_s(ks)["in_loop"]):
-						break
-					var dy := get_deck_y(deck, ks) + 1.35
-					var pos := world_pos_on_track(ks, lat, dy)
-					var mi := MeshInstance3D.new()
-					mi.mesh = dia_mesh
-					mi.material_override = dia_mat
-					mi.position = pos
-					_content_root.add_child(mi)
-					diamonds.append({"s": ks, "pos": pos, "base_y": dy, "mesh": mi, "collected": false})
-			ds += 460.0
+			var lat: float = [-4.8, 0.0, 4.8][line_idx % 3]
+			if reverse_mode:
+				lat = -lat
+			for k in range(3):
+				var ks := ds + float(k) * 18.0
+				if ks >= limit:
+					break
+				var dy := get_deck_y(deck, ks) + 1.35
+				var pos := world_pos_on_track(ks, lat, dy)
+				var mi := MeshInstance3D.new()
+				mi.mesh = dia_mesh
+				mi.material_override = dia_mat
+				mi.position = pos
+				_content_root.add_child(mi)
+				diamonds.append({"s": ks, "pos": pos, "base_y": dy, "mesh": mi, "collected": false})
+			ds += 420.0
 			line_idx += 1
 
+	# Bonus high-reward diamond line on Track 1 split upper bridges
 	if track_id == 1:
 		for b in SPLIT_BRIDGES:
 			var bs0: float = float(b["s_start"]) + 90.0
@@ -996,5 +995,208 @@ func _build_finish_portal() -> void:
 	gold.albedo_color = Color(1.0, 0.84, 0.16)
 	gold.emission_enabled = true
 	gold.emission = Color(1.0, 0.78, 0.10)
-	gold.emission_energy_multiplier = 2.8
-	var cyan := StandardMaterial3D.new()
+	gold.emission_energy_multiplier = 2.6
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.16, 0.18, 0.24)
+	dark.metallic = 0.8
+	var sample := sample_deck(TRACK_LENGTH, 80.0)
+	_build_neon_arch(TRACK_LENGTH, float(sample["y"]), gold, gold, dark)
+	_build_checkered_finish()
+
+func _build_checkered_finish() -> void:
+	var sample := sample_deck(TRACK_LENGTH, 80.0)
+	var fy: float = float(sample["y"]) + 0.07
+	var white := StandardMaterial3D.new()
+	white.albedo_color = Color(0.98, 0.98, 1.0)
+	white.emission_enabled = true; white.emission = Color(0.9, 0.9, 1.0); white.emission_energy_multiplier = 0.9
+	var black := StandardMaterial3D.new()
+	black.albedo_color = Color(0.05, 0.05, 0.08)
+	var cols := 10
+	var rows := 3
+	var tile_w := (ROAD_HALF_WIDTH * 2.0) / float(cols)
+	var tile_l := 3.0
+	for r in range(rows):
+		var ts := TRACK_LENGTH - 3.0 + float(r) * tile_l
+		var yaw := atan2(-get_center_dx_ds(ts), 1.0)
+		for c in range(cols):
+			var lat := -ROAD_HALF_WIDTH + (float(c) + 0.5) * tile_w
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(tile_w, 0.06, tile_l)
+			mi.mesh = bm
+			mi.material_override = white if (r + c) % 2 == 0 else black
+			mi.position = world_pos_on_track(ts, lat, fy)
+			mi.rotation.y = yaw
+			_content_root.add_child(mi)
+
+
+func _build_clouds_and_mountains() -> void:
+	# Concept-target atmospheric horizon-softened distant mountain ranges
+	var mtn_near := StandardMaterial3D.new()
+	mtn_near.albedo_color = Color(0.18, 0.13, 0.28) if track_id != 2 else Color(0.12, 0.09, 0.24)
+	mtn_near.roughness = 0.94
+	mtn_near.emission_enabled = true
+	mtn_near.emission = Color(0.28, 0.14, 0.24)
+	mtn_near.emission_energy_multiplier = 0.22
+
+	var mtn_far := StandardMaterial3D.new()
+	mtn_far.albedo_color = Color(0.36, 0.22, 0.36) if track_id != 2 else Color(0.20, 0.16, 0.34)
+	mtn_far.roughness = 0.96
+	mtn_far.emission_enabled = true
+	mtn_far.emission = Color(0.55, 0.26, 0.30)
+	mtn_far.emission_energy_multiplier = 0.32
+
+	# Layered sunset cloud bands (warm gold lower rim + coral mid + violet upper)
+	var cloud_gold := StandardMaterial3D.new()
+	cloud_gold.albedo_color = Color(1.0, 0.72, 0.42, 0.72)
+	cloud_gold.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var cloud_coral := StandardMaterial3D.new()
+	cloud_coral.albedo_color = Color(0.98, 0.46, 0.48, 0.62)
+	cloud_coral.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_coral.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var cloud_violet := StandardMaterial3D.new()
+	cloud_violet.albedo_color = Color(0.54, 0.32, 0.62, 0.50)
+	cloud_violet.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_violet.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261225 + track_id * 97
+	for i in range(56):
+		var ms := rng.randf_range(160.0, TRACK_LENGTH + 500.0)
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var far_band := (i % 3 == 0)
+		var dist := rng.randf_range(340.0, 620.0) if far_band else rng.randf_range(165.0, 340.0)
+		var h := rng.randf_range(190.0, 380.0) if far_band else rng.randf_range(130.0, 260.0)
+		var rad := rng.randf_range(130.0, 250.0) if far_band else rng.randf_range(85.0, 175.0)
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = rng.randf_range(6.0, 18.0)
+		cm.bottom_radius = rad
+		cm.height = h
+		cm.radial_segments = 7
+		mi.mesh = cm
+		mi.material_override = mtn_far if far_band else mtn_near
+		mi.position = Vector3(get_center_x(ms) + side * dist, -55.0 + h * 0.36, get_track_z(ms))
+		_content_root.add_child(mi)
+
+	# Rich layered sunset cloud ribbons flanking the highway & above the horizon
+	var cloud_mats := [cloud_gold, cloud_coral, cloud_violet]
+	for i in range(54):
+		var cs := rng.randf_range(80.0, TRACK_LENGTH + 300.0)
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var layer := i % 3
+		var mi := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = rng.randf_range(24.0, 56.0)
+		sm.height = sm.radius * 0.34
+		mi.mesh = sm
+		mi.scale = Vector3(rng.randf_range(1.6, 2.8), 1.0, rng.randf_range(1.4, 2.4))
+		mi.material_override = cloud_mats[layer]
+		var cy := 95.0 + float(layer) * 58.0 + rng.randf_range(-18.0, 22.0)
+		mi.position = Vector3(get_center_x(cs) + side * rng.randf_range(80.0, 290.0), cy, get_track_z(cs))
+		_content_root.add_child(mi)
+
+func _build_guardrail_posts() -> void:
+	var post_mat := StandardMaterial3D.new()
+	post_mat.albedo_color = Color(0.16, 0.24, 0.38)
+	post_mat.metallic = 0.88
+	post_mat.roughness = 0.20
+	post_mat.emission_enabled = true
+	post_mat.emission = Color(0.05, 0.55, 0.85) if track_id != 2 else Color(0.75, 0.15, 0.85)
+	post_mat.emission_energy_multiplier = 0.45
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(0.32, 1.25, 0.34)
+
+	var positions: Array[Transform3D] = []
+	for deck in DECKS:
+		var s0: float = float(deck["s_start"])
+		var s1: float = float(deck["s_end"])
+		var ps := s0 + 12.0
+		while ps < s1 - 8.0:
+			if not bool(get_loop_at_s(ps)["in_loop"]):
+				var py := get_deck_y(deck, ps)
+				var yaw := atan2(-get_center_dx_ds(ps), 1.0)
+				for side in [-1.0, 1.0]:
+					var pos := world_pos_on_track(ps, side * 10.90, py + 0.62)
+					var b := Basis(Vector3.UP, yaw)
+					positions.append(Transform3D(b, pos))
+			ps += 34.0
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = post_mesh
+	mm.instance_count = positions.size()
+	for i in range(positions.size()):
+		mm.set_instance_transform(i, positions[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = post_mat
+	_content_root.add_child(mmi)
+
+func _build_boost_rings() -> void:
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(0.15, 0.96, 1.0)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0.05, 0.92, 1.0)
+	ring_mat.emission_energy_multiplier = 3.2
+
+	for i in range(DECKS.size() - 1):
+		var d: Dictionary = DECKS[i]
+		var rs := float(d["s_end"]) + 38.0
+		var ry := float(d["y"]) + 10.0
+		var root := Node3D.new()
+		root.position = Vector3(get_center_x(rs), ry, get_track_z(rs))
+		root.rotation.y = atan2(-get_center_dx_ds(rs), 1.0)
+		var torus := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 4.6
+		tm.outer_radius = 5.4
+		tm.rings = 20
+		tm.ring_segments = 12
+		torus.mesh = tm
+		torus.rotation.x = PI * 0.5
+		torus.material_override = ring_mat
+		root.add_child(torus)
+		_content_root.add_child(root)
+		boost_rings.append({"s": rs, "pos": root.position, "mesh": root, "collected": false})
+
+func _build_banked_ramps() -> void:
+	var ramp_mat := StandardMaterial3D.new()
+	ramp_mat.albedo_color = Color(1.0, 0.52, 0.10) if track_id == 1 else Color(0.95, 0.30, 0.85)
+	ramp_mat.emission_enabled = true
+	ramp_mat.emission = ramp_mat.albedo_color
+	ramp_mat.emission_energy_multiplier = 1.8
+	for deck in DECKS:
+		if float(deck["ramp_h"]) <= 0.0:
+			continue
+		var s_end: float = float(deck["s_end"])
+		var y_top := get_deck_y(deck, s_end)
+		for side in [-1.0, 1.0]:
+			var fin := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.45, 2.2, 16.0)
+			fin.mesh = bm
+			fin.material_override = ramp_mat
+			fin.position = world_pos_on_track(s_end - 8.0, side * 10.6, y_top + 0.8)
+			fin.rotation.y = atan2(-get_center_dx_ds(s_end - 8.0), 1.0)
+			_content_root.add_child(fin)
+
+func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+	st.add_vertex(a); st.add_vertex(c); st.add_vertex(d)
+
+func _add_quad_uv(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2) -> void:
+	st.set_uv(ua); st.add_vertex(a)
+	st.set_uv(ub); st.add_vertex(b)
+	st.set_uv(uc); st.add_vertex(c)
+	st.set_uv(ua); st.add_vertex(a)
+	st.set_uv(uc); st.add_vertex(c)
+	st.set_uv(ud); st.add_vertex(d)
+
+func _commit_mesh(st: SurfaceTool, mat: Material) -> void:
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	_content_root.add_child(mi)
