@@ -647,7 +647,8 @@ func _setup_web_debug_bridge() -> void:
 	var dbg = JavaScriptBridge.get_interface("window").__skyDropDebug
 
 	var cb_state := JavaScriptBridge.create_callback(func(_args):
-		return JSON.stringify(get_debug_state())
+		var js_json := JSON.stringify(get_debug_state())
+		JavaScriptBridge.get_interface("window").__skyDropDebug._lastState = js_json
 	)
 	var cb_start := JavaScriptBridge.create_callback(func(args):
 		var tid := int(args[0]) if args.size() > 0 else 0
@@ -681,7 +682,8 @@ func _setup_web_debug_bridge() -> void:
 		return "ok"
 	)
 	var cb_surge := JavaScriptBridge.create_callback(func(_args):
-		return "ok" if player.trigger_surge() else "denied"
+		var ok := player.trigger_surge()
+		JavaScriptBridge.get_interface("window").__skyDropDebug._lastSurge = "ok" if ok else "denied"
 	)
 	var cb_stunt := JavaScriptBridge.create_callback(func(args):
 		var kind := str(args[0]) if args.size() > 0 else "barrel_roll"
