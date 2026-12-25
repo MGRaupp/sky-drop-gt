@@ -8,7 +8,8 @@ signal track_selected(track_id: int)
 signal reverse_toggled(enabled: bool)
 signal cup_mode_toggled(enabled: bool)
 signal next_cup_race_requested()
-signal flip_requested()
+signal stunt_requested(kind: String)
+signal surge_requested()
 signal tilt_toggled(enabled: bool)
 signal mute_toggled(muted: bool)
 signal garage_opened()
@@ -18,157 +19,165 @@ signal garage_car_unlock_or_select(car_id: String, test_drive: bool)
 signal garage_custom_changed(field: String, idx: int)
 signal garage_upgrade_requested(stat_name: String)
 
-var touch_nitro: bool = false
+var steer_value: float = 0.0
+var nitro_held: bool = false
+var brake_held: bool = false
 var tilt_enabled: bool = false
 var muted: bool = false
-var slider_steer: float = 0.0 # -1.0 (left) .. +1.0 (right)
-var _visual_knob: float = 0.0
 
-var _steer_touch_idx: int = -1
-var _steer_direct: bool = false
-var _steer_origin_x: float = 0.0
-var _steer_mouse_down: bool = false
-var _safe_left_css: float = 0.0
-var _safe_right_css: float = 0.0
-var _safe_bottom_css: float = 0.0
-var _safe_probed: bool = false
+var _save: SaveManager
+var _track_names: Array[String] = [
+	"Sky Drop Highway", "Sunset Canyon Run", "Neon Cloud Sprint", "Alpine Glacier Drop",
+	"Volcano Ridge Circuit", "Emerald Coast Skyway", "Stormfront Spire", "Starlight Orbital"
+]
 
-var _pos_lbl: Label
-var _timer_lbl: Label
-var _dia_lbl: Label
-var _cr_lbl: Label
-var _mph_lbl: Label
-var _gear_lbl: Label
-var _nitro_fill: ColorRect
-var _nitro_bg: ColorRect
-var _banner_lbl: Label
-var _banner_timer: float = 0.0
-var _progress_bar: Control
-var _prog_panel: Control
-var _player_dot: ColorRect
-var _rival_dots: Array[ColorRect] = []
+var _root: Control
 var _speed_lines: Control
-var _speed_streaks: Array[ColorRect] = []
-var _streak_t: float = 0.0
+var _surge_flash: ColorRect
+var _surge_flash_alpha: float = 0.0
 
+var _top_bar: Control
+var _rank_lbl: Label
+var _timer_lbl: Label
+var _cr_lbl: Label
+var _prog_bg: ColorRect
+var _prog_fill: ColorRect
+var _prog_pct_lbl: Label
 var _tilt_btn: Button
 var _mute_btn: Button
-var _flip_btn: Button
+var _pause_btn: Button
+
+var _bottom_hud: Control
+var _left_box: Control
+var _right_box: VBoxContainer
 var _slider_panel: PanelContainer
 var _slider_inner: Control
-var _slider_thumb: ColorRect
 var _slider_fill_l: ColorRect
 var _slider_fill_r: ColorRect
+var _slider_thumb: ColorRect
+var _slider_touch_id: int = -1
+var _slider_mouse_down: bool = false
+var _slider_target: float = 0.0
 
-var _top_bar: MarginContainer
-var _steer_box: Control
-var _right_box: Control
-var _start_panel: Control
-var _start_card: Control
-var _start_balance_lbl: Label
-var _start_car_lbl: Label
+var _mph_lbl: Label
+var _gear_lbl: Label
+var _nitro_bar_bg: ColorRect
+var _nitro_bar_fill: ColorRect
+var _nitro_btn: Button
+var _surge_btn: Button
+var _nitro_btn_down: bool = false
+var _surge_ready_style: StyleBoxFlat
+var _surge_dim_style: StyleBoxFlat
+
+var _stunt_cluster: VBoxContainer
+var _barrel_btn: Button
+var _front_btn: Button
+var _back_btn: Button
+
+var _banner_panel: PanelContainer
+var _banner_lbl: Label
+var _banner_timer: float = 0.0
+
+var _start_overlay: Control
+var _start_card: PanelContainer
 var _track_btns: Array[Button] = []
-var _rev_btn: Button
+var _reverse_btn: Button
 var _cup_btn: Button
-var _rotate_hint: Label
+var _start_cr_lbl: Label
+var _start_car_lbl: Label
 
-var _garage_panel: Control
-var _garage_card: Control
-var _garage_bal_lbl: Label
-var _garage_car_btns: Dictionary = {}
+var _garage_overlay: Control
+var _garage_panel: PanelContainer
+var _garage_cr_lbl: Label
+var _garage_car_name_lbl: Label
+var _garage_car_tag_lbl: Label
 var _garage_action_btn: Button
 var _garage_test_btn: Button
-var _garage_upg_btns: Dictionary = {}
-var _garage_preview_id: String = "apex-gt"
+var _garage_tab: String = "cars"
+var _garage_preview_car: String = "apex-gt"
+var _garage_tab_btns: Dictionary = {}
+var _garage_content_box: VBoxContainer
 
-var _pause_panel: Control
-var _finish_panel: Control
-var _finish_title: Label
-var _finish_stats: Label
-var _finish_cup_lbl: Label
-var _finish_primary_btn: Button
-var _finish_home_btn: Button
-var _is_cup_next: bool = false
+var _pause_overlay: Control
+var _finish_overlay: Control
+var _fin_title_lbl: Label
+var _fin_time_lbl: Label
+var _fin_rewards_lbl: Label
+var _fin_cup_lbl: Label
+var _fin_next_btn: Button
 
-var _ui_scale: float = 1.0
-var _save_ref: SaveManager
+var _safe_left: float = 12.0
+var _safe_right: float = 12.0
+var _safe_top: float = 8.0
+var _safe_bottom: float = 42.0
+var _racing_active: bool = false
+var _garage_visible: bool = false
+var _start_visible: bool = true
 
 func _ready() -> void:
 	layer = 10
+	_root = Control.new()
+	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_root)
+
 	_build_speed_lines()
 	_build_top_bar()
 	_build_bottom_hud()
+	_build_stunt_cluster()
 	_build_banner()
 	_build_start_overlay()
 	_build_garage_overlay()
 	_build_pause_overlay()
 	_build_finish_overlay()
-	_update_slider_visual(1.0)
+
+	_probe_safe_insets()
+	_apply_responsive_layout()
+	set_start_visible(true)
 
 func bind_save(save_mgr: SaveManager) -> void:
-	_save_ref = save_mgr
-	_garage_preview_id = save_mgr.selected_car
+	_save = save_mgr
+	_garage_preview_car = _save.selected_car
 	refresh_menus()
 
 func reset_slider() -> void:
-	slider_steer = 0.0
-	_visual_knob = 0.0
-	_steer_touch_idx = -1
-	_steer_mouse_down = false
-	_update_slider_visual(1.0)
+	_slider_touch_id = -1
+	_slider_mouse_down = false
+	_slider_target = 0.0
+	steer_value = 0.0
+	nitro_held = false
+	_nitro_btn_down = false
+	brake_held = false
 
 func format_time(sec: float) -> String:
 	var s := maxf(0.0, sec)
-	var mins := int(floor(s / 60.0))
+	var mins := int(s / 60.0)
 	var rem := s - float(mins) * 60.0
 	return "%02d:%04.1f" % [mins, rem]
 
-func refresh_menus() -> void:
-	if _save_ref == null:
-		return
-	if _start_balance_lbl != null:
-		_start_balance_lbl.text = "CR %d   |   DIA %d" % [_save_ref.credits, _save_ref.diamonds]
-	if _start_car_lbl != null:
-		var cname := _save_ref.selected_car.to_upper().replace("-", " ")
-		for entry in SaveManager.CAR_CATALOG:
-			if entry["id"] == _save_ref.selected_car:
-				cname = str(entry["name"])
-				break
-		_start_car_lbl.text = "CAR: %s" % cname
-	for i in range(_track_btns.size()):
-		var active := (i == _save_ref.selected_track)
-		_style_button(
-			_track_btns[i],
-			Color(0.08, 0.44, 0.78, 0.96) if active else Color(0.07, 0.10, 0.22, 0.88),
-			Color(0.20, 0.96, 1.0, 1.0) if active else Color(0.32, 0.55, 0.85, 0.6),
-			13
-		)
-	if _rev_btn != null:
-		_rev_btn.text = "REVERSE: ON" if _save_ref.reverse_mode else "REVERSE: OFF"
-		_style_button(
-			_rev_btn,
-			Color(0.76, 0.30, 0.05, 0.98) if _save_ref.reverse_mode else Color(0.09, 0.18, 0.36, 0.95),
-			Color(1.0, 0.82, 0.18, 1.0) if _save_ref.reverse_mode else Color(0.25, 0.88, 1.0, 0.95),
-			15
-		)
-	_refresh_garage_ui()
+func get_hud_timer_text() -> String:
+	return _timer_lbl.text if _timer_lbl != null else "00:00.0"
 
-func set_cup_button_state(enabled: bool) -> void:
-	if _cup_btn == null:
-		return
-	_cup_btn.text = "MODE: GT CUP (3x)" if enabled else "MODE: QUICK RACE"
-	_style_button(
-		_cup_btn,
-		Color(0.45, 0.12, 0.52, 0.95) if enabled else Color(0.08, 0.12, 0.25, 0.90),
-		Color(1.0, 0.42, 0.92, 1.0) if enabled else Color(0.35, 0.60, 0.90, 0.65),
-		14
-	)
+func get_finish_timer_text() -> String:
+	return _fin_time_lbl.text if _fin_time_lbl != null else ""
 
-func _make_pill_style(bg: Color, border: Color, radius: int = 10) -> StyleBoxFlat:
+func has_diamond_ui() -> bool:
+	return false
+
+func is_racing_hud_hidden() -> bool:
+	return (not _top_bar.visible) and (not _bottom_hud.visible) and (not _stunt_cluster.visible)
+
+func are_stunt_buttons_visible() -> bool:
+	return _stunt_cluster != null and _stunt_cluster.visible
+
+func flash_surge() -> void:
+	_surge_flash_alpha = 0.62
+
+func _make_pill_style(bg: Color, border: Color, radius: int = 10, bw: int = 2) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
-	sb.set_border_width_all(2)
+	sb.set_border_width_all(bw)
 	sb.set_corner_radius_all(radius)
 	sb.content_margin_left = 10
 	sb.content_margin_right = 10
@@ -176,204 +185,197 @@ func _make_pill_style(bg: Color, border: Color, radius: int = 10) -> StyleBoxFla
 	sb.content_margin_bottom = 6
 	return sb
 
-func _style_button(btn: Button, bg: Color, border: Color, font_sz: int = 15) -> void:
+func _style_button(btn: Button, bg: Color, border: Color, font_sz: int = 15, radius: int = 10) -> void:
 	btn.add_theme_font_size_override("font_size", font_sz)
-	btn.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
-	btn.add_theme_stylebox_override("normal", _make_pill_style(bg, border, 10))
-	btn.add_theme_stylebox_override("hover", _make_pill_style(bg.lightened(0.14), border.lightened(0.15), 10))
-	btn.add_theme_stylebox_override("pressed", _make_pill_style(border.darkened(0.25), Color(1, 1, 1), 10))
+	btn.add_theme_color_override("font_color", Color(0.97, 0.99, 1.0))
+	btn.add_theme_stylebox_override("normal", _make_pill_style(bg, border, radius))
+	btn.add_theme_stylebox_override("hover", _make_pill_style(bg.lightened(0.14), border.lightened(0.15), radius))
+	btn.add_theme_stylebox_override("pressed", _make_pill_style(bg.darkened(0.15), Color(1, 1, 1), radius))
 	btn.focus_mode = Control.FOCUS_NONE
 
 func _build_speed_lines() -> void:
-	# Concept-video punchy radial cyan/blue Nitro speed lines around screen edges!
 	_speed_lines = Control.new()
 	_speed_lines.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_speed_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_speed_lines.visible = false
-	add_child(_speed_lines)
-	var angles := [-24.0, -14.0, -6.0, 4.0, 12.0, 22.0, 30.0]
-	for side in [0, 1]:
-		for i in range(angles.size()):
-			var streak := ColorRect.new()
-			streak.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			streak.color = Color(0.18, 0.86, 1.0, 0.42) if i % 2 == 0 else Color(0.55, 0.94, 1.0, 0.32)
-			streak.anchor_left = 0.0 if side == 0 else 0.82
-			streak.anchor_right = 0.18 if side == 0 else 1.0
-			var y_frac := 0.08 + float(i) * 0.13
-			streak.anchor_top = y_frac
-			streak.anchor_bottom = y_frac + 0.011
-			streak.rotation_degrees = angles[i] if side == 0 else -angles[i]
-			_speed_lines.add_child(streak)
-			_speed_streaks.append(streak)
+	_speed_lines.modulate = Color(1, 1, 1, 0.0)
+	_root.add_child(_speed_lines)
+
+	# Crisp radial edge speed streaks
+	for i in range(14):
+		var ang := (float(i) / 14.0) * TAU
+		var line := ColorRect.new()
+		line.color = Color(0.18, 0.94, 1.0, 0.55) if (i % 2 == 0) else Color(1.0, 0.36, 0.88, 0.45)
+		line.size = Vector2(220.0, 3.0)
+		line.pivot_offset = Vector2(0.0, 1.5)
+		line.rotation = ang
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		line.set_meta("ang", ang)
+		_speed_lines.add_child(line)
+
+	_surge_flash = ColorRect.new()
+	_surge_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_surge_flash.color = Color(0.16, 0.88, 1.0, 0.0)
+	_surge_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_surge_flash)
 
 func _build_top_bar() -> void:
-	var top := MarginContainer.new()
-	_top_bar = top
-	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top.add_theme_constant_override("margin_left", 18)
-	top.add_theme_constant_override("margin_right", 18)
-	top.add_theme_constant_override("margin_top", 10)
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(top)
+	_top_bar = Control.new()
+	_top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_top_bar.custom_minimum_size = Vector2(0, 74)
+	_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_top_bar)
 
-	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 10)
-	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(hbox)
+	# Left cluster: Rank + Frozen-safe Timer + Credits (NO diamonds!)
+	var left_pill := PanelContainer.new()
+	left_pill.name = "LeftPill"
+	left_pill.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.07, 0.16, 0.84), Color(0.10, 0.88, 1.0, 0.78), 12))
+	left_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_bar.add_child(left_pill)
 
-	var left_panel := PanelContainer.new()
-	left_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	left_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.07, 0.16, 0.84), Color(0.0, 0.86, 1.0, 0.82)))
-	hbox.add_child(left_panel)
-	var left_row := HBoxContainer.new()
-	left_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	left_row.add_theme_constant_override("separation", 12)
-	left_panel.add_child(left_row)
+	var lh := HBoxContainer.new()
+	lh.add_theme_constant_override("separation", 12)
+	lh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_pill.add_child(lh)
 
-	_pos_lbl = Label.new()
-	_pos_lbl.text = "1ST / 4"
-	_pos_lbl.add_theme_font_size_override("font_size", 19)
-	_pos_lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.35))
-	left_row.add_child(_pos_lbl)
+	_rank_lbl = Label.new()
+	_rank_lbl.text = "1ST / 4"
+	_rank_lbl.add_theme_font_size_override("font_size", 20)
+	_rank_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.20))
+	_rank_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lh.add_child(_rank_lbl)
 
 	_timer_lbl = Label.new()
 	_timer_lbl.text = "00:00.0"
 	_timer_lbl.add_theme_font_size_override("font_size", 18)
-	_timer_lbl.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
-	left_row.add_child(_timer_lbl)
-
-	_dia_lbl = Label.new()
-	_dia_lbl.text = "DIA 0"
-	_dia_lbl.add_theme_font_size_override("font_size", 17)
-	_dia_lbl.add_theme_color_override("font_color", Color(0.35, 0.95, 1.0))
-	left_row.add_child(_dia_lbl)
+	_timer_lbl.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0))
+	_timer_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lh.add_child(_timer_lbl)
 
 	_cr_lbl = Label.new()
-	_cr_lbl.text = "CR 400"
-	_cr_lbl.add_theme_font_size_override("font_size", 15)
-	_cr_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
-	left_row.add_child(_cr_lbl)
+	_cr_lbl.text = "450 CR"
+	_cr_lbl.add_theme_font_size_override("font_size", 16)
+	_cr_lbl.add_theme_color_override("font_color", Color(0.20, 0.96, 0.64))
+	_cr_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lh.add_child(_cr_lbl)
 
-	var prog_panel := PanelContainer.new()
-	_prog_panel = prog_panel
-	prog_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	prog_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	prog_panel.custom_minimum_size = Vector2(140, 34)
-	prog_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.07, 0.16, 0.74), Color(0.75, 0.25, 0.95, 0.68)))
-	hbox.add_child(prog_panel)
+	# Center progress bar
+	var mid_box := PanelContainer.new()
+	mid_box.name = "MidBar"
+	mid_box.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.07, 0.16, 0.78), Color(0.96, 0.22, 0.84, 0.65), 10))
+	mid_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_bar.add_child(mid_box)
 
-	_progress_bar = Control.new()
-	_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_progress_bar.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_progress_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	prog_panel.add_child(_progress_bar)
+	var mh := HBoxContainer.new()
+	mh.add_theme_constant_override("separation", 8)
+	mh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mid_box.add_child(mh)
 
-	var track_line := ColorRect.new()
-	track_line.color = Color(1, 1, 1, 0.24)
-	track_line.anchor_left = 0.03
-	track_line.anchor_right = 0.97
-	track_line.anchor_top = 0.44
-	track_line.anchor_bottom = 0.56
-	track_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_progress_bar.add_child(track_line)
+	_prog_bg = ColorRect.new()
+	_prog_bg.color = Color(0.14, 0.18, 0.30, 0.9)
+	_prog_bg.custom_minimum_size = Vector2(150, 10)
+	_prog_bg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_prog_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mh.add_child(_prog_bg)
 
-	var rival_colors := [Color(0.0, 0.9, 1.0), Color(1.0, 0.25, 0.82), Color(1.0, 0.78, 0.15)]
-	for c in rival_colors:
-		var dot := ColorRect.new()
-		dot.color = c
-		dot.size = Vector2(10, 10)
-		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_progress_bar.add_child(dot)
-		_rival_dots.append(dot)
+	_prog_fill = ColorRect.new()
+	_prog_fill.color = Color(0.10, 0.94, 1.0)
+	_prog_fill.anchor_top = 0.0
+	_prog_fill.anchor_bottom = 1.0
+	_prog_fill.anchor_left = 0.0
+	_prog_fill.anchor_right = 0.0
+	_prog_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_prog_bg.add_child(_prog_fill)
 
-	_player_dot = ColorRect.new()
-	_player_dot.color = Color(1.0, 1.0, 1.0)
-	_player_dot.size = Vector2(14, 14)
-	_player_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_progress_bar.add_child(_player_dot)
+	_prog_pct_lbl = Label.new()
+	_prog_pct_lbl.text = "0%"
+	_prog_pct_lbl.add_theme_font_size_override("font_size", 13)
+	_prog_pct_lbl.add_theme_color_override("font_color", Color(0.85, 0.96, 1.0))
+	_prog_pct_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mh.add_child(_prog_pct_lbl)
+
+	# Right buttons: TILT, SOUND, PAUSE
+	var rh := HBoxContainer.new()
+	rh.name = "RightBtns"
+	rh.add_theme_constant_override("separation", 6)
+	_top_bar.add_child(rh)
 
 	_tilt_btn = Button.new()
-	_tilt_btn.text = "TILT: OFF"
-	_style_button(_tilt_btn, Color(0.06, 0.09, 0.20, 0.82), Color(0.4, 0.75, 1.0, 0.7), 13)
+	_tilt_btn.text = "TILT"
+	_style_button(_tilt_btn, Color(0.08, 0.12, 0.24, 0.88), Color(0.14, 0.84, 1.0, 0.7), 13, 8)
 	_tilt_btn.pressed.connect(func():
 		tilt_enabled = not tilt_enabled
-		_tilt_btn.text = "TILT: ON" if tilt_enabled else "TILT: OFF"
+		_tilt_btn.text = "TILT ON" if tilt_enabled else "TILT"
 		tilt_toggled.emit(tilt_enabled)
 	)
-	hbox.add_child(_tilt_btn)
+	rh.add_child(_tilt_btn)
 
 	_mute_btn = Button.new()
-	_mute_btn.text = "SFX: ON"
-	_style_button(_mute_btn, Color(0.06, 0.09, 0.20, 0.82), Color(0.4, 0.75, 1.0, 0.7), 13)
+	_mute_btn.text = "SFX"
+	_style_button(_mute_btn, Color(0.08, 0.12, 0.24, 0.88), Color(0.14, 0.84, 1.0, 0.7), 13, 8)
 	_mute_btn.pressed.connect(func():
 		muted = not muted
-		_mute_btn.text = "SFX: OFF" if muted else "SFX: ON"
+		_mute_btn.text = "MUTED" if muted else "SFX"
 		mute_toggled.emit(muted)
 	)
-	hbox.add_child(_mute_btn)
+	rh.add_child(_mute_btn)
 
-	var pause_btn := Button.new()
-	pause_btn.text = "|| PAUSE"
-	_style_button(pause_btn, Color(0.14, 0.07, 0.24, 0.88), Color(1.0, 0.28, 0.85, 0.85), 13)
-	pause_btn.pressed.connect(func(): pause_toggled.emit())
-	hbox.add_child(pause_btn)
+	_pause_btn = Button.new()
+	_pause_btn.text = "PAUSE"
+	_style_button(_pause_btn, Color(0.18, 0.08, 0.24, 0.88), Color(1.0, 0.28, 0.82, 0.8), 13, 8)
+	_pause_btn.pressed.connect(func(): pause_toggled.emit())
+	rh.add_child(_pause_btn)
 
 func _build_bottom_hud() -> void:
-	# Bottom-Left: Bulletproof Analog SLIDE TO STEER (MOUSE_FILTER_IGNORE so _input() handles touch & mouse cleanly!)
-	var steer_box := Control.new()
-	_steer_box = steer_box
-	steer_box.anchor_left = 0.0
-	steer_box.anchor_right = 0.0
-	steer_box.anchor_top = 1.0
-	steer_box.anchor_bottom = 1.0
-	steer_box.offset_left = 20
-	steer_box.offset_top = -94
-	steer_box.offset_right = 248
-	steer_box.offset_bottom = -16
-	steer_box.custom_minimum_size = Vector2(228, 78)
-	steer_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(steer_box)
+	_bottom_hud = Control.new()
+	_bottom_hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bottom_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_bottom_hud)
+
+	# Bottom-Left: Bulletproof Analog SLIDE TO STEER
+	_left_box = Control.new()
+	_left_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_hud.add_child(_left_box)
 
 	_slider_panel = PanelContainer.new()
 	_slider_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_slider_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.07, 0.16, 0.86), Color(0.10, 0.90, 1.0, 0.85), 18))
 	_slider_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_slider_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.07, 0.16, 0.82), Color(0.0, 0.88, 1.0, 0.86), 18))
-	steer_box.add_child(_slider_panel)
+	_left_box.add_child(_slider_panel)
 
 	_slider_inner = Control.new()
 	_slider_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slider_panel.add_child(_slider_inner)
 
 	var rail := ColorRect.new()
-	rail.color = Color(0.25, 0.48, 0.72, 0.60)
+	rail.color = Color(0.24, 0.46, 0.72, 0.62)
 	rail.anchor_left = 0.06
 	rail.anchor_right = 0.94
-	rail.anchor_top = 0.40
-	rail.anchor_bottom = 0.56
+	rail.anchor_top = 0.36
+	rail.anchor_bottom = 0.54
 	rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slider_inner.add_child(rail)
 
 	var tick := ColorRect.new()
-	tick.color = Color(1.0, 1.0, 1.0, 0.65)
-	tick.anchor_left = 0.49
-	tick.anchor_right = 0.51
-	tick.anchor_top = 0.24
-	tick.anchor_bottom = 0.70
+	tick.color = Color(1.0, 1.0, 1.0, 0.72)
+	tick.anchor_left = 0.492
+	tick.anchor_right = 0.508
+	tick.anchor_top = 0.22
+	tick.anchor_bottom = 0.68
 	tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slider_inner.add_child(tick)
 
 	_slider_fill_l = ColorRect.new()
-	_slider_fill_l.color = Color(0.10, 0.92, 1.0, 0.88)
+	_slider_fill_l.color = Color(0.10, 0.92, 1.0, 0.90)
 	_slider_fill_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slider_inner.add_child(_slider_fill_l)
 
 	_slider_fill_r = ColorRect.new()
-	_slider_fill_r.color = Color(1.0, 0.32, 0.88, 0.88)
+	_slider_fill_r.color = Color(1.0, 0.30, 0.86, 0.90)
 	_slider_fill_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slider_inner.add_child(_slider_fill_r)
 
 	_slider_thumb = ColorRect.new()
-	_slider_thumb.color = Color(0.96, 0.99, 1.0, 1.0)
+	_slider_thumb.color = Color(0.98, 0.99, 1.0, 1.0)
 	_slider_thumb.size = Vector2(36, 36)
 	_slider_thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slider_inner.add_child(_slider_thumb)
@@ -383,378 +385,328 @@ func _build_bottom_hud() -> void:
 	sl_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sl_lbl.anchor_left = 0.0
 	sl_lbl.anchor_right = 1.0
-	sl_lbl.anchor_top = 0.74
+	sl_lbl.anchor_top = 0.72
 	sl_lbl.anchor_bottom = 1.0
 	sl_lbl.add_theme_font_size_override("font_size", 11)
-	sl_lbl.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0, 0.95))
+	sl_lbl.add_theme_color_override("font_color", Color(0.72, 0.94, 1.0, 0.95))
 	sl_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slider_inner.add_child(sl_lbl)
 
-	# Bottom-Right: Speedometer + Nitro Bar + NITRO + Airborne FLIP
-	var right_box := VBoxContainer.new()
-	_right_box = right_box
-	right_box.anchor_left = 1.0
-	right_box.anchor_right = 1.0
-	right_box.anchor_top = 1.0
-	right_box.anchor_bottom = 1.0
-	right_box.offset_left = -356
-	right_box.offset_top = -152
-	right_box.offset_right = -20
-	right_box.offset_bottom = -16
-	right_box.alignment = BoxContainer.ALIGNMENT_END
-	right_box.add_theme_constant_override("separation", 8)
-	right_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(right_box)
-
-	var flip_row := HBoxContainer.new()
-	flip_row.alignment = BoxContainer.ALIGNMENT_END
-	flip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right_box.add_child(flip_row)
-
-	_flip_btn = Button.new()
-	_flip_btn.text = "FLIP 360"
-	_flip_btn.custom_minimum_size = Vector2(128, 46)
-	_style_button(_flip_btn, Color(0.55, 0.14, 0.62, 0.95), Color(1.0, 0.42, 0.96, 1.0), 17)
-	_flip_btn.pressed.connect(func(): flip_requested.emit())
-	_flip_btn.visible = false
-	flip_row.add_child(_flip_btn)
-
-	var bot_row := HBoxContainer.new()
-	bot_row.add_theme_constant_override("separation", 10)
-	bot_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right_box.add_child(bot_row)
+	# Bottom-Right: Clean Speedometer + Nitro Bar + SURGE & NITRO Buttons
+	_right_box = VBoxContainer.new()
+	_right_box.add_theme_constant_override("separation", 6)
+	_right_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_hud.add_child(_right_box)
 
 	var speed_panel := PanelContainer.new()
-	speed_panel.custom_minimum_size = Vector2(204, 84)
-	speed_panel.clip_contents = true
+	speed_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.07, 0.16, 0.86), Color(0.10, 0.90, 1.0, 0.75), 14))
 	speed_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	speed_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.06, 0.15, 0.84), Color(0.0, 0.86, 1.0, 0.82), 12))
-	bot_row.add_child(speed_panel)
+	_right_box.add_child(speed_panel)
 
 	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 6)
+	sv.add_theme_constant_override("separation", 4)
 	sv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	speed_panel.add_child(sv)
 
-	var top_sp := HBoxContainer.new()
-	top_sp.add_theme_constant_override("separation", 8)
-	top_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sv.add_child(top_sp)
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", 10)
+	sh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sv.add_child(sh)
 
 	_mph_lbl = Label.new()
 	_mph_lbl.text = "0 MPH"
+	_mph_lbl.add_theme_font_size_override("font_size", 24)
+	_mph_lbl.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	_mph_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mph_lbl.add_theme_font_size_override("font_size", 26)
-	_mph_lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
-	top_sp.add_child(_mph_lbl)
+	_mph_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sh.add_child(_mph_lbl)
 
 	_gear_lbl = Label.new()
 	_gear_lbl.text = "G1"
-	_gear_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_gear_lbl.add_theme_font_size_override("font_size", 21)
-	_gear_lbl.add_theme_color_override("font_color", Color(0.0, 0.92, 1.0))
-	top_sp.add_child(_gear_lbl)
+	_gear_lbl.add_theme_font_size_override("font_size", 16)
+	_gear_lbl.add_theme_color_override("font_color", Color(0.12, 0.92, 1.0))
+	_gear_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sh.add_child(_gear_lbl)
 
-	_nitro_bg = ColorRect.new()
-	_nitro_bg.color = Color(0.11, 0.14, 0.26, 0.95)
-	_nitro_bg.custom_minimum_size = Vector2(180, 14)
-	_nitro_bg.clip_contents = true
-	_nitro_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sv.add_child(_nitro_bg)
+	_nitro_bar_bg = ColorRect.new()
+	_nitro_bar_bg.color = Color(0.12, 0.16, 0.28, 0.95)
+	_nitro_bar_bg.custom_minimum_size = Vector2(210, 12)
+	_nitro_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sv.add_child(_nitro_bar_bg)
 
-	_nitro_fill = ColorRect.new()
-	_nitro_fill.color = Color(0.08, 0.88, 1.0)
-	_nitro_fill.position = Vector2.ZERO
-	_nitro_fill.size = Vector2(90, 14)
-	_nitro_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_nitro_bg.add_child(_nitro_fill)
+	_nitro_bar_fill = ColorRect.new()
+	_nitro_bar_fill.color = Color(0.10, 0.86, 1.0)
+	_nitro_bar_fill.anchor_left = 0.0
+	_nitro_bar_fill.anchor_top = 0.0
+	_nitro_bar_fill.anchor_bottom = 1.0
+	_nitro_bar_fill.anchor_right = 0.55
+	_nitro_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_nitro_bar_bg.add_child(_nitro_bar_fill)
 
-	var btn_nitro := Button.new()
-	btn_nitro.text = "NITRO"
-	btn_nitro.custom_minimum_size = Vector2(118, 84)
-	_style_button(btn_nitro, Color(0.06, 0.28, 0.55, 0.90), Color(0.1, 0.92, 1.0, 0.95), 22)
-	btn_nitro.button_down.connect(func(): touch_nitro = true)
-	btn_nitro.button_up.connect(func(): touch_nitro = false)
-	bot_row.add_child(btn_nitro)
+	# 35% Surge threshold marker on the Nitro bar
+	var surge_tick := ColorRect.new()
+	surge_tick.color = Color(1.0, 0.85, 0.20, 0.9)
+	surge_tick.anchor_left = 0.345
+	surge_tick.anchor_right = 0.36
+	surge_tick.anchor_top = 0.0
+	surge_tick.anchor_bottom = 1.0
+	surge_tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_nitro_bar_bg.add_child(surge_tick)
 
-func _get_slider_canvas_rect() -> Rect2:
-	if _slider_panel == null:
-		return Rect2()
-	var xf := _slider_panel.get_global_transform_with_canvas()
-	var p0 := xf * Vector2.ZERO
-	var p1 := xf * _slider_panel.size
-	return Rect2(p0, p1 - p0).abs()
+	# Dual Boost Buttons: SURGE (Hyper-Burst >=35%) + NITRO (Hold)
+	var boost_row := HBoxContainer.new()
+	boost_row.add_theme_constant_override("separation", 8)
+	_right_box.add_child(boost_row)
 
-func get_slider_css_rect() -> Array:
-	var r := _get_slider_canvas_rect()
-	var vp := get_viewport().get_visible_rect().size
-	var css := _css_viewport()
-	var sc := css.x / maxf(1.0, vp.x)
-	return [r.position.x * sc, r.position.y * sc, r.size.x * sc, r.size.y * sc]
+	_surge_ready_style = _make_pill_style(Color(0.86, 0.14, 0.56, 0.95), Color(1.0, 0.86, 0.24), 14, 3)
+	_surge_dim_style = _make_pill_style(Color(0.16, 0.14, 0.24, 0.72), Color(0.45, 0.36, 0.55, 0.6), 14, 2)
 
-func get_reverse_btn_css_rect() -> Array:
-	if _rev_btn == null or not _rev_btn.visible:
-		return [0, 0, 0, 0]
-	var xf := _rev_btn.get_global_transform_with_canvas()
-	var p0 := xf * Vector2.ZERO
-	var p1 := xf * _rev_btn.size
-	var r := Rect2(p0, p1 - p0).abs()
-	var vp := get_viewport().get_visible_rect().size
-	var css := _css_viewport()
-	var sc := css.x / maxf(1.0, vp.x)
-	return [r.position.x * sc, r.position.y * sc, r.size.x * sc, r.size.y * sc]
+	_surge_btn = Button.new()
+	_surge_btn.text = "SURGE"
+	_surge_btn.custom_minimum_size = Vector2(102, 54)
+	_surge_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(_surge_btn, Color(0.86, 0.14, 0.56, 0.95), Color(1.0, 0.86, 0.24), 16, 14)
+	_surge_btn.pressed.connect(func(): surge_requested.emit())
+	boost_row.add_child(_surge_btn)
 
-func _update_slider_visual(dt: float) -> void:
-	if _slider_thumb == null or _slider_inner == null:
-		return
-	var target := slider_steer
-	if dt >= 0.9:
-		_visual_knob = target
-	else:
-		_visual_knob = lerpf(_visual_knob, target, minf(1.0, dt * 22.0))
-	var iw := _slider_inner.size.x
-	if iw < 20.0:
-		iw = 208.0
-	var ih := _slider_inner.size.y
-	if ih < 20.0:
-		ih = 66.0
-	var center_x := iw * 0.5
-	var travel := maxf(24.0, iw * 0.39)
-	var thumb_x := center_x + _visual_knob * travel - _slider_thumb.size.x * 0.5
-	var thumb_y := clampf(ih * 0.44 - _slider_thumb.size.y * 0.5, 4.0, ih - _slider_thumb.size.y - 12.0)
-	_slider_thumb.position = Vector2(thumb_x, thumb_y)
-	_slider_thumb.color = Color(0.20, 0.96, 1.0) if _visual_knob < -0.08 else (Color(1.0, 0.36, 0.90) if _visual_knob > 0.08 else Color(0.96, 0.99, 1.0))
+	_nitro_btn = Button.new()
+	_nitro_btn.text = "NITRO"
+	_nitro_btn.custom_minimum_size = Vector2(118, 54)
+	_nitro_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(_nitro_btn, Color(0.06, 0.52, 0.92, 0.95), Color(0.24, 0.96, 1.0), 17, 14)
+	_nitro_btn.button_down.connect(func(): _nitro_btn_down = true)
+	_nitro_btn.button_up.connect(func(): _nitro_btn_down = false)
+	boost_row.add_child(_nitro_btn)
 
-	var bar_y := ih * 0.43
-	if _visual_knob < -0.02:
-		var w := absf(_visual_knob) * travel
-		_slider_fill_l.position = Vector2(center_x - w, bar_y)
-		_slider_fill_l.size = Vector2(w, 9.0)
-		_slider_fill_r.size = Vector2(0, 9.0)
-	elif _visual_knob > 0.02:
-		var w := absf(_visual_knob) * travel
-		_slider_fill_r.position = Vector2(center_x, bar_y)
-		_slider_fill_r.size = Vector2(w, 9.0)
-		_slider_fill_l.size = Vector2(0, 9.0)
-	else:
-		_slider_fill_l.size = Vector2(0, 9.0)
-		_slider_fill_r.size = Vector2(0, 9.0)
+func _build_stunt_cluster() -> void:
+	# 3 Clean Mid-Air Stunt Buttons (shown ONLY when airborne, hidden on ground & hidden in Garage!)
+	_stunt_cluster = VBoxContainer.new()
+	_stunt_cluster.add_theme_constant_override("separation", 6)
+	_stunt_cluster.visible = false
+	_root.add_child(_stunt_cluster)
+
+	_barrel_btn = Button.new()
+	_barrel_btn.text = "BARREL ROLL"
+	_barrel_btn.custom_minimum_size = Vector2(138, 42)
+	_style_button(_barrel_btn, Color(0.10, 0.36, 0.82, 0.92), Color(0.20, 0.96, 1.0), 13, 12)
+	_barrel_btn.pressed.connect(func(): stunt_requested.emit("barrel_roll"))
+	_stunt_cluster.add_child(_barrel_btn)
+
+	_front_btn = Button.new()
+	_front_btn.text = "FRONT FLIP"
+	_front_btn.custom_minimum_size = Vector2(138, 42)
+	_style_button(_front_btn, Color(0.68, 0.16, 0.72, 0.92), Color(1.0, 0.48, 0.96), 13, 12)
+	_front_btn.pressed.connect(func(): stunt_requested.emit("front_flip"))
+	_stunt_cluster.add_child(_front_btn)
+
+	_back_btn = Button.new()
+	_back_btn.text = "BACKFLIP"
+	_back_btn.custom_minimum_size = Vector2(138, 42)
+	_style_button(_back_btn, Color(0.86, 0.38, 0.08, 0.92), Color(1.0, 0.82, 0.24), 13, 12)
+	_back_btn.pressed.connect(func(): stunt_requested.emit("backflip"))
+	_stunt_cluster.add_child(_back_btn)
 
 func _build_banner() -> void:
+	_banner_panel = PanelContainer.new()
+	_banner_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.08, 0.20, 0.90), Color(0.14, 0.94, 1.0), 14))
+	_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_panel.visible = false
+	_root.add_child(_banner_panel)
+
 	_banner_lbl = Label.new()
-	_banner_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_banner_lbl.offset_top = 86
-	_banner_lbl.offset_left = -280
-	_banner_lbl.offset_right = 280
+	_banner_lbl.text = ""
 	_banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_banner_lbl.add_theme_font_size_override("font_size", 24)
-	_banner_lbl.add_theme_color_override("font_color", Color(0.35, 0.96, 1.0))
-	_banner_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	_banner_lbl.add_theme_constant_override("shadow_offset_x", 2)
-	_banner_lbl.add_theme_constant_override("shadow_offset_y", 2)
+	_banner_lbl.add_theme_font_size_override("font_size", 20)
+	_banner_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.78))
 	_banner_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_banner_lbl.visible = false
-	add_child(_banner_lbl)
+	_banner_panel.add_child(_banner_lbl)
 
 func _build_start_overlay() -> void:
-	_start_panel = Control.new()
-	_start_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_start_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_start_panel)
+	_start_overlay = Control.new()
+	_start_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(_start_overlay)
 
-	var card := PanelContainer.new()
-	_start_card = card
-	card.anchor_left = 0.5; card.anchor_right = 0.5
-	card.anchor_top = 0.5; card.anchor_bottom = 0.5
-	card.offset_left = -300; card.offset_right = 300
-	card.offset_top = -182; card.offset_bottom = 186
-	card.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.06, 0.16, 0.90), Color(0.0, 0.88, 1.0, 0.92), 16))
-	_start_panel.add_child(card)
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.03, 0.09, 0.56)
+	_start_overlay.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_start_overlay.add_child(center)
+
+	_start_card = PanelContainer.new()
+	_start_card.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.07, 0.16, 0.93), Color(0.10, 0.90, 1.0, 0.9), 18, 2))
+	center.add_child(_start_card)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	card.add_child(vb)
+	vb.add_theme_constant_override("separation", 8)
+	_start_card.add_child(vb)
 
 	var title := Label.new()
 	title.text = "SKY DROP GT"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 34)
-	title.add_theme_color_override("font_color", Color(1.0, 0.96, 0.92))
+	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_color_override("font_color", Color(0.18, 0.96, 1.0))
 	vb.add_child(title)
 
-	_start_balance_lbl = Label.new()
-	_start_balance_lbl.text = "CR 400   |   DIA 10"
-	_start_balance_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_start_balance_lbl.add_theme_font_size_override("font_size", 14)
-	_start_balance_lbl.add_theme_color_override("font_color", Color(0.42, 0.98, 0.72))
-	vb.add_child(_start_balance_lbl)
-
-	var track_row := HBoxContainer.new()
-	track_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	track_row.add_theme_constant_override("separation", 8)
-	vb.add_child(track_row)
-	var t_labels := ["1. SUNSET SKYWAY", "2. MEGA LOOP", "3. NEON CANYON"]
-	for i in range(t_labels.size()):
-		var tb := Button.new()
-		tb.text = t_labels[i]
-		tb.custom_minimum_size = Vector2(0, 38)
-		_style_button(tb, Color(0.08, 0.12, 0.25, 0.9), Color(0.35, 0.65, 0.95, 0.7), 13)
-		var tid := i
-		tb.pressed.connect(func(): track_selected.emit(tid))
-		track_row.add_child(tb)
-		_track_btns.append(tb)
-
-	# Large, unmistakable REVERSE: OFF/ON + Mode row
-	var opt_row := HBoxContainer.new()
-	opt_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	opt_row.add_theme_constant_override("separation", 10)
-	vb.add_child(opt_row)
-
-	_rev_btn = Button.new()
-	_rev_btn.text = "REVERSE: OFF"
-	_rev_btn.custom_minimum_size = Vector2(185, 44)
-	_style_button(_rev_btn, Color(0.09, 0.18, 0.36, 0.95), Color(0.25, 0.88, 1.0, 0.95), 15)
-	_rev_btn.pressed.connect(func():
-		if _save_ref != null:
-			reverse_toggled.emit(not _save_ref.reverse_mode)
-	)
-	opt_row.add_child(_rev_btn)
-
-	_cup_btn = Button.new()
-	_cup_btn.text = "MODE: QUICK RACE"
-	_cup_btn.custom_minimum_size = Vector2(215, 44)
-	_style_button(_cup_btn, Color(0.08, 0.12, 0.25, 0.92), Color(0.35, 0.60, 0.90, 0.75), 14)
-	_cup_btn.pressed.connect(func():
-		var next_cup := _cup_btn.text.find("QUICK") != -1
-		cup_mode_toggled.emit(next_cup)
-	)
-	opt_row.add_child(_cup_btn)
+	var info_row := HBoxContainer.new()
+	info_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	info_row.add_theme_constant_override("separation", 18)
+	vb.add_child(info_row)
 
 	_start_car_lbl = Label.new()
 	_start_car_lbl.text = "CAR: APEX GT"
-	_start_car_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_start_car_lbl.add_theme_font_size_override("font_size", 14)
-	_start_car_lbl.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
-	vb.add_child(_start_car_lbl)
+	_start_car_lbl.add_theme_color_override("font_color", Color(0.96, 0.90, 0.62))
+	info_row.add_child(_start_car_lbl)
 
-	var cta_row := HBoxContainer.new()
-	cta_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	cta_row.add_theme_constant_override("separation", 12)
-	vb.add_child(cta_row)
+	_start_cr_lbl = Label.new()
+	_start_cr_lbl.text = "450 CR"
+	_start_cr_lbl.add_theme_font_size_override("font_size", 14)
+	_start_cr_lbl.add_theme_color_override("font_color", Color(0.22, 0.98, 0.64))
+	info_row.add_child(_start_cr_lbl)
+
+	# All 8 Tracks in a clean 2x4 Grid (fits Desktop, iPhone Landscape, and iPhone Portrait!)
+	var grid := GridContainer.new()
+	grid.name = "TrackGrid"
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	vb.add_child(grid)
+
+	_track_btns.clear()
+	for i in range(_track_names.size()):
+		var b := Button.new()
+		b.text = str(i + 1) + ". " + _track_names[i]
+		b.custom_minimum_size = Vector2(142, 36)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
+		_style_button(b, Color(0.08, 0.11, 0.24, 0.92), Color(0.24, 0.60, 0.88, 0.7), 12, 9)
+		var idx := i
+		b.pressed.connect(func(): track_selected.emit(idx))
+		grid.add_child(b)
+		_track_btns.append(b)
+
+	# Prominent Mode Row: REVERSE: OFF/ON + GT CUP + GARAGE
+	var mode_row := HBoxContainer.new()
+	mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	mode_row.add_theme_constant_override("separation", 8)
+	vb.add_child(mode_row)
+
+	_reverse_btn = Button.new()
+	_reverse_btn.text = "REVERSE: OFF"
+	_reverse_btn.custom_minimum_size = Vector2(150, 42)
+	_reverse_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(_reverse_btn, Color(0.18, 0.12, 0.30, 0.96), Color(1.0, 0.42, 0.86), 14, 10)
+	_reverse_btn.pressed.connect(func():
+		var nv := not (_save != null and _save.reverse_mode)
+		reverse_toggled.emit(nv)
+	)
+	mode_row.add_child(_reverse_btn)
+
+	_cup_btn = Button.new()
+	_cup_btn.text = "GT CUP: OFF"
+	_cup_btn.custom_minimum_size = Vector2(130, 42)
+	_cup_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(_cup_btn, Color(0.14, 0.14, 0.28, 0.94), Color(1.0, 0.82, 0.22), 14, 10)
+	_cup_btn.pressed.connect(func():
+		var en := _cup_btn.text.ends_with("OFF")
+		cup_mode_toggled.emit(en)
+	)
+	mode_row.add_child(_cup_btn)
 
 	var gar_btn := Button.new()
 	gar_btn.text = "GARAGE"
-	gar_btn.custom_minimum_size = Vector2(165, 58)
-	_style_button(gar_btn, Color(0.42, 0.14, 0.56, 0.96), Color(1.0, 0.42, 0.94, 1.0), 19)
-	gar_btn.pressed.connect(func():
-		set_garage_visible(true)
-		garage_opened.emit()
-	)
-	cta_row.add_child(gar_btn)
+	gar_btn.custom_minimum_size = Vector2(120, 42)
+	gar_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(gar_btn, Color(0.10, 0.24, 0.36, 0.95), Color(0.14, 0.96, 0.72), 14, 10)
+	gar_btn.pressed.connect(func(): garage_opened.emit())
+	mode_row.add_child(gar_btn)
 
-	var go_btn := Button.new()
-	go_btn.text = "TAP TO RACE"
-	go_btn.custom_minimum_size = Vector2(245, 58)
-	_style_button(go_btn, Color(0.05, 0.52, 0.88, 0.96), Color(0.25, 0.96, 1.0, 1.0), 21)
-	go_btn.pressed.connect(func():
-		_start_panel.visible = false
-		race_started.emit()
-	)
-	cta_row.add_child(go_btn)
-
-	var hint := Label.new()
-	hint.text = "SLIDE / A-D Steer  |  NITRO Boost  |  FLIP / F Mid-Air 360"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_size_override("font_size", 12)
-	hint.add_theme_color_override("font_color", Color(0.75, 0.84, 0.96))
-	vb.add_child(hint)
-
-	_rotate_hint = Label.new()
-	_rotate_hint.text = "Rotate phone sideways for full widescreen view"
-	_rotate_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_rotate_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_rotate_hint.add_theme_font_size_override("font_size", 34)
-	_rotate_hint.add_theme_color_override("font_color", Color(1.0, 0.92, 0.45))
-	_rotate_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_rotate_hint.visible = false
-	_rotate_hint.anchor_left = 0.06
-	_rotate_hint.anchor_right = 0.94
-	_rotate_hint.anchor_top = 0.78
-	_rotate_hint.anchor_bottom = 0.86
-	_start_panel.add_child(_rotate_hint)
+	var race_btn := Button.new()
+	race_btn.text = "RACE NOW!"
+	race_btn.custom_minimum_size = Vector2(220, 48)
+	_style_button(race_btn, Color(0.06, 0.56, 0.94, 0.98), Color(0.26, 0.98, 1.0), 19, 14)
+	race_btn.pressed.connect(func(): race_started.emit())
+	vb.add_child(race_btn)
 
 func _build_garage_overlay() -> void:
-	_garage_panel = Control.new()
-	_garage_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_garage_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_garage_panel.visible = false
-	add_child(_garage_panel)
+	_garage_overlay = Control.new()
+	_garage_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_garage_overlay.visible = false
+	_root.add_child(_garage_overlay)
 
-	# Dynamically anchored right-half in landscape / bottom-half in portrait so 3D car is NEVER covered!
-	var card := PanelContainer.new()
-	_garage_card = card
-	card.add_theme_stylebox_override("panel", _make_pill_style(Color(0.04, 0.06, 0.16, 0.93), Color(1.0, 0.36, 0.90, 0.92), 16))
-	_garage_panel.add_child(card)
-
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	card.add_child(scroll)
+	_garage_panel = PanelContainer.new()
+	_garage_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.07, 0.15, 0.94), Color(0.10, 0.90, 1.0, 0.9), 16, 2))
+	_garage_overlay.add_child(_garage_panel)
 
 	var vb := VBoxContainer.new()
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 10)
-	scroll.add_child(vb)
+	vb.add_theme_constant_override("separation", 8)
+	_garage_panel.add_child(vb)
 
-	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 8)
-	vb.add_child(hdr)
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 8)
+	vb.add_child(top_row)
+
+	var back_btn := Button.new()
+	back_btn.text = "< BACK"
+	back_btn.custom_minimum_size = Vector2(86, 38)
+	_style_button(back_btn, Color(0.18, 0.10, 0.26, 0.94), Color(1.0, 0.34, 0.84), 14, 10)
+	back_btn.pressed.connect(func(): garage_closed.emit())
+	top_row.add_child(back_btn)
 
 	var gtitle := Label.new()
 	gtitle.text = "GARAGE"
+	gtitle.add_theme_font_size_override("font_size", 20)
+	gtitle.add_theme_color_override("font_color", Color(0.16, 0.96, 1.0))
 	gtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	gtitle.add_theme_font_size_override("font_size", 22)
-	gtitle.add_theme_color_override("font_color", Color(1.0, 0.92, 0.40))
-	hdr.add_child(gtitle)
+	top_row.add_child(gtitle)
 
-	_garage_bal_lbl = Label.new()
-	_garage_bal_lbl.text = "CR 400 | DIA 10"
-	_garage_bal_lbl.add_theme_font_size_override("font_size", 15)
-	_garage_bal_lbl.add_theme_color_override("font_color", Color(0.40, 0.98, 0.72))
-	hdr.add_child(_garage_bal_lbl)
+	_garage_cr_lbl = Label.new()
+	_garage_cr_lbl.text = "450 CR"
+	_garage_cr_lbl.add_theme_font_size_override("font_size", 17)
+	_garage_cr_lbl.add_theme_color_override("font_color", Color(0.22, 0.98, 0.64))
+	top_row.add_child(_garage_cr_lbl)
 
-	var back_btn := Button.new()
-	back_btn.text = "BACK"
-	back_btn.custom_minimum_size = Vector2(96, 40)
-	_style_button(back_btn, Color(0.05, 0.48, 0.84, 0.96), Color(0.25, 0.95, 1.0, 1.0), 15)
-	back_btn.pressed.connect(func():
-		set_garage_visible(false)
-		_start_panel.visible = true
-		garage_closed.emit()
-	)
-	hdr.add_child(back_btn)
+	_garage_car_name_lbl = Label.new()
+	_garage_car_name_lbl.text = "APEX GT"
+	_garage_car_name_lbl.add_theme_font_size_override("font_size", 18)
+	_garage_car_name_lbl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.72))
+	vb.add_child(_garage_car_name_lbl)
 
-	# Cars grid (thumb-friendly 38px+ tall buttons!)
-	var car_grid := GridContainer.new()
-	car_grid.columns = 3
-	car_grid.add_theme_constant_override("h_separation", 6)
-	car_grid.add_theme_constant_override("v_separation", 6)
-	vb.add_child(car_grid)
-	for entry in SaveManager.CAR_CATALOG:
-		var cid: String = entry["id"]
-		var cb := Button.new()
-		cb.text = str(entry["name"])
-		cb.custom_minimum_size = Vector2(0, 38)
-		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_style_button(cb, Color(0.08, 0.12, 0.25, 0.9), Color(0.35, 0.60, 0.90, 0.65), 13)
-		cb.pressed.connect(func():
-			_garage_preview_id = cid
+	_garage_car_tag_lbl = Label.new()
+	_garage_car_tag_lbl.text = "Balanced Sunset Supercar"
+	_garage_car_tag_lbl.add_theme_font_size_override("font_size", 12)
+	_garage_car_tag_lbl.add_theme_color_override("font_color", Color(0.76, 0.86, 0.96))
+	vb.add_child(_garage_car_tag_lbl)
+
+	# Thumb-friendly tab bar
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 4)
+	vb.add_child(tabs)
+	for t_key in ["cars", "paint", "flame", "glow", "rims", "tune"]:
+		var tb := Button.new()
+		tb.text = t_key.to_upper()
+		tb.custom_minimum_size = Vector2(0, 36)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_style_button(tb, Color(0.08, 0.12, 0.24, 0.92), Color(0.20, 0.72, 0.96, 0.8), 11, 8)
+		var k: String = t_key
+		tb.pressed.connect(func():
+			_garage_tab = k
 			_refresh_garage_ui()
-			garage_car_previewed.emit(cid)
 		)
-		car_grid.add_child(cb)
-		_garage_car_btns[cid] = cb
+		tabs.add_child(tb)
+		_garage_tab_btns[k] = tb
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(scroll)
+
+	_garage_content_box = VBoxContainer.new()
+	_garage_content_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_garage_content_box.add_theme_constant_override("separation", 6)
+	scroll.add_child(_garage_content_box)
 
 	var act_row := HBoxContainer.new()
 	act_row.add_theme_constant_override("separation", 8)
@@ -762,512 +714,595 @@ func _build_garage_overlay() -> void:
 
 	_garage_action_btn = Button.new()
 	_garage_action_btn.text = "EQUIPPED"
-	_garage_action_btn.custom_minimum_size = Vector2(0, 42)
+	_garage_action_btn.custom_minimum_size = Vector2(0, 44)
 	_garage_action_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_button(_garage_action_btn, Color(0.08, 0.50, 0.32, 0.95), Color(0.30, 1.0, 0.65, 1.0), 15)
-	_garage_action_btn.pressed.connect(func(): garage_car_unlock_or_select.emit(_garage_preview_id, false))
+	_style_button(_garage_action_btn, Color(0.08, 0.56, 0.92, 0.95), Color(0.24, 0.96, 1.0), 15, 12)
+	_garage_action_btn.pressed.connect(func(): garage_car_unlock_or_select.emit(_garage_preview_car, false))
 	act_row.add_child(_garage_action_btn)
 
 	_garage_test_btn = Button.new()
-	_garage_test_btn.text = "TEST DRIVE"
-	_garage_test_btn.custom_minimum_size = Vector2(0, 42)
-	_garage_test_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_button(_garage_test_btn, Color(0.55, 0.26, 0.05, 0.96), Color(1.0, 0.72, 0.18, 1.0), 15)
-	_garage_test_btn.pressed.connect(func():
-		set_garage_visible(false)
-		garage_car_unlock_or_select.emit(_garage_preview_id, true)
-	)
+	_garage_test_btn.text = "RACE CAR"
+	_garage_test_btn.custom_minimum_size = Vector2(118, 44)
+	_style_button(_garage_test_btn, Color(0.14, 0.62, 0.36, 0.95), Color(0.32, 1.0, 0.68), 14, 12)
+	_garage_test_btn.pressed.connect(func(): garage_car_unlock_or_select.emit(_garage_preview_car, true))
 	act_row.add_child(_garage_test_btn)
 
-	# Paint Grid (4x2 large swatches)
-	var plbl := Label.new(); plbl.text = "PAINT COLOR"; plbl.add_theme_font_size_override("font_size", 13); plbl.add_theme_color_override("font_color", Color(0.70, 0.88, 1.0)); vb.add_child(plbl)
-	var paint_grid := GridContainer.new()
-	paint_grid.columns = 4
-	paint_grid.add_theme_constant_override("h_separation", 6)
-	paint_grid.add_theme_constant_override("v_separation", 6)
-	vb.add_child(paint_grid)
-	for i in range(SaveManager.PAINT_PALETTE.size()):
-		var p: Dictionary = SaveManager.PAINT_PALETTE[i]
-		var pb := Button.new()
-		pb.text = str(p["name"])
-		pb.custom_minimum_size = Vector2(0, 36)
-		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var c: Color = p["color"]
-		_style_button(pb, c.darkened(0.22), c.lightened(0.2), 12)
-		var idx := i
-		pb.pressed.connect(func(): garage_custom_changed.emit("paint_idx", idx))
-		paint_grid.add_child(pb)
-
-	# Boost Flame + Underglow
-	var flbl := Label.new(); flbl.text = "BOOST FLAME"; flbl.add_theme_font_size_override("font_size", 13); flbl.add_theme_color_override("font_color", Color(0.70, 0.88, 1.0)); vb.add_child(flbl)
-	var f_row := HBoxContainer.new(); f_row.add_theme_constant_override("separation", 6); vb.add_child(f_row)
-	var f_short := ["BLUE", "MAGENTA", "GOLD", "EMERALD"]
-	for i in range(f_short.size()):
-		var fb := Button.new()
-		fb.text = f_short[i]
-		fb.custom_minimum_size = Vector2(0, 36)
-		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var fc: Color = SaveManager.FLAME_PALETTE[i]["color"]
-		_style_button(fb, fc.darkened(0.32), fc, 12)
-		var idx := i
-		fb.pressed.connect(func(): garage_custom_changed.emit("flame_idx", idx))
-		f_row.add_child(fb)
-
-	var glbl := Label.new(); glbl.text = "NEON UNDERGLOW & RIMS"; glbl.add_theme_font_size_override("font_size", 13); glbl.add_theme_color_override("font_color", Color(0.70, 0.88, 1.0)); vb.add_child(glbl)
-	var g_row := HBoxContainer.new(); g_row.add_theme_constant_override("separation", 6); vb.add_child(g_row)
-	var g_short := ["OFF", "CYAN", "PINK", "GOLD", "GREEN"]
-	for i in range(g_short.size()):
-		var gb := Button.new()
-		gb.text = g_short[i]
-		gb.custom_minimum_size = Vector2(0, 36)
-		gb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var gc: Color = SaveManager.UNDERGLOW_PALETTE[i]["color"]
-		var bg := Color(0.14, 0.16, 0.24) if i == 0 else gc.darkened(0.32)
-		var bd := Color(0.5, 0.55, 0.68) if i == 0 else gc
-		_style_button(gb, bg, bd, 12)
-		var idx := i
-		gb.pressed.connect(func(): garage_custom_changed.emit("underglow_idx", idx))
-		g_row.add_child(gb)
-
-	var r_row := HBoxContainer.new(); r_row.add_theme_constant_override("separation", 6); vb.add_child(r_row)
-	var r_short := ["CHROME", "BLACK", "GOLD", "CYAN"]
-	for i in range(r_short.size()):
-		var rb := Button.new()
-		rb.text = "RIM " + r_short[i]
-		rb.custom_minimum_size = Vector2(0, 36)
-		rb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var rc: Color = SaveManager.RIM_PALETTE[i]["color"]
-		_style_button(rb, rc.darkened(0.42), rc, 12)
-		var idx := i
-		rb.pressed.connect(func(): garage_custom_changed.emit("rim_idx", idx))
-		r_row.add_child(rb)
-
-	# Performance Upgrades
-	var ulbl := Label.new(); ulbl.text = "PERFORMANCE UPGRADES"; ulbl.add_theme_font_size_override("font_size", 13); ulbl.add_theme_color_override("font_color", Color(0.70, 0.88, 1.0)); vb.add_child(ulbl)
-	var upg_row := HBoxContainer.new(); upg_row.add_theme_constant_override("separation", 6); vb.add_child(upg_row)
-	for st in [["speed", "SPD"], ["grip", "GRP"], ["nitro", "NTR"]]:
-		var ub := Button.new()
-		ub.text = "%s Lv0 (150)" % st[1]
-		ub.custom_minimum_size = Vector2(0, 40)
-		ub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_style_button(ub, Color(0.08, 0.24, 0.44, 0.94), Color(0.20, 0.92, 1.0, 0.95), 13)
-		var sname: String = st[0]
-		ub.pressed.connect(func(): garage_upgrade_requested.emit(sname))
-		upg_row.add_child(ub)
-		_garage_upg_btns[sname] = ub
-
 func _refresh_garage_ui() -> void:
-	if _save_ref == null or _garage_bal_lbl == null:
+	if _save == null:
 		return
-	_garage_bal_lbl.text = "CR %d | DIA %d" % [_save_ref.credits, _save_ref.diamonds]
-	for cid in _garage_car_btns.keys():
-		var b: Button = _garage_car_btns[cid]
-		var active: bool = (cid == _garage_preview_id)
-		var owned: bool = _save_ref.is_unlocked(cid)
-		_style_button(
-			b,
-			Color(0.08, 0.42, 0.78, 0.96) if active else (Color(0.08, 0.18, 0.28, 0.9) if owned else Color(0.14, 0.10, 0.18, 0.85)),
-			Color(0.20, 0.96, 1.0, 1.0) if active else Color(0.35, 0.60, 0.88, 0.65),
-			13
-		)
-	var is_owned := _save_ref.is_unlocked(_garage_preview_id)
-	var is_sel := (_garage_preview_id == _save_ref.selected_car)
-	if is_sel and is_owned:
-		_garage_action_btn.text = "EQUIPPED"
-	elif is_owned:
-		_garage_action_btn.text = "EQUIP"
-	else:
-		_garage_action_btn.text = "BUY %d CR" % _save_ref.get_car_price(_garage_preview_id)
-	_garage_test_btn.visible = not is_owned
+	_garage_cr_lbl.text = str(_save.credits) + " CR"
 
-	var u := _save_ref.get_upgrades(_garage_preview_id)
-	for st in [["speed", "SPD"], ["grip", "GRP"], ["nitro", "NTR"]]:
-		var sname: String = st[0]
-		var lvl := int(u.get(sname, 0))
-		var ub: Button = _garage_upg_btns[sname]
-		if lvl >= 3:
-			ub.text = "%s MAX" % st[1]
-		else:
-			ub.text = "%s Lv%d (%d)" % [st[1], lvl, SaveManager.UPGRADE_COSTS[lvl]]
+	for k_v in _garage_tab_btns.keys():
+		var k: String = str(k_v)
+		var b: Button = _garage_tab_btns[k]
+		var sel: bool = (k == _garage_tab)
+		_style_button(b, Color(0.08, 0.44, 0.80, 0.96) if sel else Color(0.08, 0.12, 0.24, 0.90), Color(0.24, 0.98, 1.0) if sel else Color(0.20, 0.55, 0.80, 0.6), 11, 8)
+
+	var car_info: Dictionary = SaveManager.CAR_CATALOG[0]
+	for item in SaveManager.CAR_CATALOG:
+		if item["id"] == _garage_preview_car:
+			car_info = item
+			break
+	_garage_car_name_lbl.text = str(car_info["name"])
+	_garage_car_tag_lbl.text = str(car_info["tagline"])
+
+	var unlocked := _save.is_unlocked(_garage_preview_car)
+	if unlocked:
+		_garage_action_btn.text = "EQUIPPED" if _save.selected_car == _garage_preview_car else "SELECT CAR"
+	else:
+		_garage_action_btn.text = "BUY " + str(car_info["price"]) + " CR"
+
+	for c in _garage_content_box.get_children():
+		c.queue_free()
+
+	if _garage_tab == "cars":
+		for item in SaveManager.CAR_CATALOG:
+			var cid: String = item["id"]
+			var b := Button.new()
+			var tag := "OWNED" if _save.is_unlocked(cid) else (str(item["price"]) + " CR")
+			b.text = str(item["name"]) + "  (" + tag + ")"
+			b.custom_minimum_size = Vector2(0, 40)
+			var sel := (cid == _garage_preview_car)
+			_style_button(b, Color(0.10, 0.38, 0.72, 0.96) if sel else Color(0.08, 0.11, 0.22, 0.9), Color(0.24, 0.98, 1.0) if sel else Color(0.3, 0.5, 0.75, 0.6), 14, 10)
+			b.pressed.connect(func():
+				_garage_preview_car = cid
+				garage_car_previewed.emit(cid)
+				_refresh_garage_ui()
+			)
+			_garage_content_box.add_child(b)
+	elif _garage_tab in ["paint", "flame", "glow", "rims"]:
+		var field := "underglow" if _garage_tab == "glow" else ("rim" if _garage_tab == "rims" else _garage_tab)
+		var palette: Array = SaveManager.PAINT_PALETTE if field == "paint" else (SaveManager.FLAME_PALETTE if field == "flame" else (SaveManager.UNDERGLOW_PALETTE if field == "underglow" else SaveManager.RIM_PALETTE))
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 6)
+		grid.add_theme_constant_override("v_separation", 6)
+		_garage_content_box.add_child(grid)
+		var cur_idx: int = int(_save.get_custom(_garage_preview_car).get(field, 0))
+		for i in range(palette.size()):
+			var entry: Dictionary = palette[i]
+			var b := Button.new()
+			b.text = str(entry["name"])
+			b.custom_minimum_size = Vector2(0, 38)
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var col: Color = entry["color"]
+			var bg := col.darkened(0.45) if col.a > 0.1 else Color(0.10, 0.12, 0.18)
+			_style_button(b, bg, Color(1, 1, 1) if i == cur_idx else col.lightened(0.1), 13, 9)
+			var idx := i
+			b.pressed.connect(func():
+				garage_custom_changed.emit(field, idx)
+				_refresh_garage_ui()
+			)
+			grid.add_child(b)
+	else:
+		var upg := _save.get_upgrades(_garage_preview_car)
+		for st_item in [["speed", "TOP SPEED"], ["grip", "TIRE GRIP"], ["nitro", "NITRO TANK"]]:
+			var key: String = st_item[0]
+			var label_t: String = st_item[1]
+			var lvl: int = int(upg.get(key, 0))
+			var b := Button.new()
+			var cost_txt := "MAXED" if lvl >= SaveManager.UPGRADE_COSTS.size() else (str(SaveManager.UPGRADE_COSTS[lvl]) + " CR")
+			b.text = label_t + "  LV." + str(lvl) + "/3  •  " + cost_txt
+			b.custom_minimum_size = Vector2(0, 42)
+			_style_button(b, Color(0.10, 0.24, 0.42, 0.94), Color(0.24, 0.96, 0.72), 14, 10)
+			b.pressed.connect(func():
+				garage_upgrade_requested.emit(key)
+				_refresh_garage_ui()
+			)
+			_garage_content_box.add_child(b)
 
 func _build_pause_overlay() -> void:
-	_pause_panel = ColorRect.new()
-	_pause_panel.color = Color(0.02, 0.03, 0.09, 0.68)
-	_pause_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_pause_panel.visible = false
-	add_child(_pause_panel)
+	_pause_overlay = Control.new()
+	_pause_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_overlay.visible = false
+	_root.add_child(_pause_overlay)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.03, 0.08, 0.65)
+	_pause_overlay.add_child(dim)
+
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_overlay.add_child(cc)
 
 	var card := PanelContainer.new()
-	card.anchor_left = 0.5; card.anchor_right = 0.5
-	card.anchor_top = 0.5; card.anchor_bottom = 0.5
-	card.offset_left = -180; card.offset_right = 180
-	card.offset_top = -110; card.offset_bottom = 110
-	card.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.08, 0.18, 0.95), Color(1.0, 0.28, 0.85, 0.9), 16))
-	_pause_panel.add_child(card)
+	card.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.08, 0.18, 0.95), Color(0.14, 0.92, 1.0), 18))
+	cc.add_child(card)
 
 	var vb := VBoxContainer.new()
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 12)
+	vb.add_theme_constant_override("separation", 10)
 	card.add_child(vb)
 
 	var lbl := Label.new()
 	lbl.text = "PAUSED"
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 30)
+	lbl.add_theme_font_size_override("font_size", 24)
+	lbl.add_theme_color_override("font_color", Color(0.2, 0.96, 1.0))
 	vb.add_child(lbl)
 
-	var res_btn := Button.new()
-	res_btn.text = "RESUME"
-	res_btn.custom_minimum_size = Vector2(200, 46)
-	_style_button(res_btn, Color(0.06, 0.48, 0.84, 0.95), Color(0.2, 0.95, 1.0, 1.0), 18)
-	res_btn.pressed.connect(func(): pause_toggled.emit())
-	vb.add_child(res_btn)
+	var res := Button.new()
+	res.text = "RESUME"
+	res.custom_minimum_size = Vector2(200, 44)
+	_style_button(res, Color(0.08, 0.54, 0.92), Color(0.24, 0.96, 1.0), 16, 12)
+	res.pressed.connect(func(): pause_toggled.emit())
+	vb.add_child(res)
 
-	var rst_btn := Button.new()
-	rst_btn.text = "RESTART RACE"
-	rst_btn.custom_minimum_size = Vector2(200, 46)
-	_style_button(rst_btn, Color(0.32, 0.10, 0.40, 0.92), Color(1.0, 0.35, 0.86, 0.9), 18)
-	rst_btn.pressed.connect(func(): restart_requested.emit())
-	vb.add_child(rst_btn)
+	var rst := Button.new()
+	rst.text = "RESTART RACE"
+	rst.custom_minimum_size = Vector2(200, 44)
+	_style_button(rst, Color(0.22, 0.16, 0.36), Color(1.0, 0.42, 0.88), 15, 12)
+	rst.pressed.connect(func(): restart_requested.emit())
+	vb.add_child(rst)
+
+	var menu_b := Button.new()
+	menu_b.text = "MAIN MENU"
+	menu_b.custom_minimum_size = Vector2(200, 44)
+	_style_button(menu_b, Color(0.12, 0.16, 0.28), Color(0.6, 0.8, 1.0), 15, 12)
+	menu_b.pressed.connect(func():
+		pause_toggled.emit()
+		set_start_visible(true)
+	)
+	vb.add_child(menu_b)
 
 func _build_finish_overlay() -> void:
-	_finish_panel = ColorRect.new()
-	_finish_panel.color = Color(0.02, 0.03, 0.09, 0.72)
-	_finish_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_finish_panel.visible = false
-	add_child(_finish_panel)
+	_finish_overlay = Control.new()
+	_finish_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_finish_overlay.visible = false
+	_root.add_child(_finish_overlay)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.03, 0.09, 0.68)
+	_finish_overlay.add_child(dim)
+
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_finish_overlay.add_child(cc)
 
 	var card := PanelContainer.new()
-	card.anchor_left = 0.5; card.anchor_right = 0.5
-	card.anchor_top = 0.5; card.anchor_bottom = 0.5
-	card.offset_left = -250; card.offset_right = 250
-	card.offset_top = -148; card.offset_bottom = 148
-	card.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.08, 0.18, 0.95), Color(1.0, 0.82, 0.18, 0.95), 16))
-	_finish_panel.add_child(card)
+	card.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.08, 0.18, 0.96), Color(1.0, 0.84, 0.22), 18, 3))
+	cc.add_child(card)
 
 	var vb := VBoxContainer.new()
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.add_theme_constant_override("separation", 10)
 	card.add_child(vb)
 
-	_finish_title = Label.new()
-	_finish_title.text = "FINISH!"
-	_finish_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_finish_title.add_theme_font_size_override("font_size", 32)
-	_finish_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.28))
-	vb.add_child(_finish_title)
+	_fin_title_lbl = Label.new()
+	_fin_title_lbl.text = "FINISH! 1ST / 4"
+	_fin_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fin_title_lbl.add_theme_font_size_override("font_size", 26)
+	_fin_title_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.24))
+	vb.add_child(_fin_title_lbl)
 
-	_finish_stats = Label.new()
-	_finish_stats.text = "1ST PLACE | 02:00.0 | DIA 0"
-	_finish_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_finish_stats.add_theme_font_size_override("font_size", 17)
-	vb.add_child(_finish_stats)
+	_fin_time_lbl = Label.new()
+	_fin_time_lbl.text = "02:00.0"
+	_fin_time_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fin_time_lbl.add_theme_font_size_override("font_size", 22)
+	_fin_time_lbl.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
+	vb.add_child(_fin_time_lbl)
 
-	_finish_cup_lbl = Label.new()
-	_finish_cup_lbl.text = ""
-	_finish_cup_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_finish_cup_lbl.add_theme_font_size_override("font_size", 14)
-	_finish_cup_lbl.add_theme_color_override("font_color", Color(0.50, 0.95, 1.0))
-	_finish_cup_lbl.visible = false
-	vb.add_child(_finish_cup_lbl)
+	_fin_rewards_lbl = Label.new()
+	_fin_rewards_lbl.text = "+250 CR EARNED"
+	_fin_rewards_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fin_rewards_lbl.add_theme_font_size_override("font_size", 17)
+	_fin_rewards_lbl.add_theme_color_override("font_color", Color(0.22, 0.98, 0.64))
+	vb.add_child(_fin_rewards_lbl)
 
-	var btn_row := HBoxContainer.new()
-	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("separation", 10)
-	vb.add_child(btn_row)
+	_fin_cup_lbl = Label.new()
+	_fin_cup_lbl.text = ""
+	_fin_cup_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fin_cup_lbl.add_theme_font_size_override("font_size", 14)
+	_fin_cup_lbl.add_theme_color_override("font_color", Color(0.82, 0.92, 1.0))
+	_fin_cup_lbl.visible = false
+	vb.add_child(_fin_cup_lbl)
 
-	_finish_primary_btn = Button.new()
-	_finish_primary_btn.text = "RACE AGAIN"
-	_finish_primary_btn.custom_minimum_size = Vector2(185, 48)
-	_style_button(_finish_primary_btn, Color(0.06, 0.52, 0.88, 0.95), Color(0.25, 0.95, 1.0, 1.0), 18)
-	_finish_primary_btn.pressed.connect(func():
-		_finish_panel.visible = false
-		if _is_cup_next:
-			next_cup_race_requested.emit()
-		else:
-			restart_requested.emit()
+	_fin_next_btn = Button.new()
+	_fin_next_btn.text = "RACE AGAIN"
+	_fin_next_btn.custom_minimum_size = Vector2(220, 46)
+	_style_button(_fin_next_btn, Color(0.08, 0.56, 0.94), Color(0.24, 0.98, 1.0), 17, 12)
+	_fin_next_btn.pressed.connect(func(): next_cup_race_requested.emit())
+	vb.add_child(_fin_next_btn)
+
+	var fin_menu := Button.new()
+	fin_menu.text = "MAIN MENU"
+	fin_menu.custom_minimum_size = Vector2(220, 42)
+	_style_button(fin_menu, Color(0.14, 0.16, 0.28), Color(0.6, 0.8, 1.0), 15, 12)
+	fin_menu.pressed.connect(func():
+		_finish_overlay.visible = false
+		set_start_visible(true)
 	)
-	btn_row.add_child(_finish_primary_btn)
+	vb.add_child(fin_menu)
 
-	_finish_home_btn = Button.new()
-	_finish_home_btn.text = "MENU / GARAGE"
-	_finish_home_btn.custom_minimum_size = Vector2(165, 48)
-	_style_button(_finish_home_btn, Color(0.38, 0.12, 0.48, 0.94), Color(1.0, 0.42, 0.92, 0.95), 15)
-	_finish_home_btn.pressed.connect(func():
-		_finish_panel.visible = false
-		_start_panel.visible = true
-		refresh_menus()
+func refresh_menus() -> void:
+	if _save == null:
+		return
+	_start_cr_lbl.text = str(_save.credits) + " CR"
+	_cr_lbl.text = str(_save.credits) + " CR"
+	var car_name := _save.selected_car.to_upper()
+	for item in SaveManager.CAR_CATALOG:
+		if item["id"] == _save.selected_car:
+			car_name = str(item["name"])
+			break
+	_start_car_lbl.text = "CAR: " + car_name
+
+	for i in range(_track_btns.size()):
+		var sel := (i == _save.selected_track)
+		_style_button(
+			_track_btns[i],
+			Color(0.08, 0.46, 0.86, 0.98) if sel else Color(0.08, 0.11, 0.24, 0.92),
+			Color(0.24, 0.98, 1.0) if sel else Color(0.24, 0.56, 0.84, 0.65),
+			12, 9
+		)
+
+	_reverse_btn.text = "REVERSE: ON" if _save.reverse_mode else "REVERSE: OFF"
+	_style_button(
+		_reverse_btn,
+		Color(0.82, 0.18, 0.56, 0.98) if _save.reverse_mode else Color(0.18, 0.12, 0.30, 0.96),
+		Color(1.0, 0.88, 0.26) if _save.reverse_mode else Color(1.0, 0.42, 0.86),
+		14, 10
 	)
-	btn_row.add_child(_finish_home_btn)
+	_refresh_garage_ui()
 
-func _input(event: InputEvent) -> void:
-	# Bulletproof iPhone Safari Touch + Desktop Pointer Analog Slide-to-Steer!
-	if _start_panel.visible or _garage_panel.visible or _pause_panel.visible or _finish_panel.visible:
-		return
-	var vp := get_viewport().get_visible_rect().size
-	var srect := _get_slider_canvas_rect()
-	var srect_pad := srect.grow(38.0)
-
-	# 1. Native Touch (iOS Safari / iPad / Android — multi-touch safe!)
-	if event is InputEventScreenTouch:
-		var ev := event as InputEventScreenTouch
-		if ev.pressed and _steer_touch_idx == -1:
-			if srect_pad.has_point(ev.position):
-				_steer_touch_idx = ev.index
-				_steer_direct = true
-				slider_steer = clampf((((ev.position.x - srect.position.x) / maxf(24.0, srect.size.x)) - 0.5) * 2.25, -1.0, 1.0)
-			elif ev.position.x < vp.x * 0.52 and ev.position.y > 76.0:
-				_steer_touch_idx = ev.index
-				_steer_direct = false
-				_steer_origin_x = ev.position.x
-				slider_steer = 0.0
-		elif not ev.pressed and ev.index == _steer_touch_idx:
-			_steer_touch_idx = -1
-			_steer_direct = false
-			slider_steer = 0.0
-	elif event is InputEventScreenDrag and _steer_touch_idx != -1:
-		var ev := event as InputEventScreenDrag
-		if ev.index == _steer_touch_idx:
-			if _steer_direct:
-				slider_steer = clampf((((ev.position.x - srect.position.x) / maxf(24.0, srect.size.x)) - 0.5) * 2.25, -1.0, 1.0)
-			else:
-				slider_steer = clampf((ev.position.x - _steer_origin_x) / maxf(48.0, vp.x * 0.14), -1.0, 1.0)
-
-	# 2. Mouse / Pointer fallback (only when no active touch, never double-handled!)
-	elif _steer_touch_idx == -1 and event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
-				if srect_pad.has_point(mb.position):
-					_steer_mouse_down = true
-					_steer_direct = true
-					slider_steer = clampf((((mb.position.x - srect.position.x) / maxf(24.0, srect.size.x)) - 0.5) * 2.25, -1.0, 1.0)
-				elif mb.position.x < vp.x * 0.50 and mb.position.y > 88.0:
-					_steer_mouse_down = true
-					_steer_direct = false
-					_steer_origin_x = mb.position.x
-					slider_steer = 0.0
-			elif _steer_mouse_down:
-				_steer_mouse_down = false
-				_steer_direct = false
-				slider_steer = 0.0
-	elif _steer_touch_idx == -1 and _steer_mouse_down and event is InputEventMouseMotion:
-		var mm := event as InputEventMouseMotion
-		if _steer_direct:
-			slider_steer = clampf((((mm.position.x - srect.position.x) / maxf(24.0, srect.size.x)) - 0.5) * 2.25, -1.0, 1.0)
-		else:
-			slider_steer = clampf((mm.position.x - _steer_origin_x) / maxf(48.0, vp.x * 0.14), -1.0, 1.0)
-
-func show_banner(text: String, duration: float = 1.4) -> void:
-	if _garage_panel != null and _garage_panel.visible:
-		return
-	_banner_lbl.text = text
-	_banner_lbl.visible = true
-	_banner_timer = duration
-
-func set_paused_ui(is_paused: bool) -> void:
-	_pause_panel.visible = is_paused
+func set_cup_button_state(enabled: bool) -> void:
+	_cup_btn.text = "GT CUP: ON" if enabled else "GT CUP: OFF"
+	_style_button(
+		_cup_btn,
+		Color(0.76, 0.54, 0.08, 0.98) if enabled else Color(0.14, 0.14, 0.28, 0.94),
+		Color(1.0, 0.92, 0.36) if enabled else Color(1.0, 0.82, 0.22),
+		14, 10
+	)
 
 func set_start_visible(v: bool) -> void:
-	_start_panel.visible = v
+	_start_visible = v
+	_start_overlay.visible = v
 	if v:
-		set_garage_visible(false)
-		refresh_menus()
+		_garage_visible = false
+		_garage_overlay.visible = false
+		_finish_overlay.visible = false
+		_pause_overlay.visible = false
+		_racing_active = false
+	else:
+		_racing_active = not _garage_visible
+	_sync_racing_hud_visibility()
 
 func set_garage_visible(v: bool) -> void:
-	_garage_panel.visible = v
-	# COMPLETELY hide ALL racing HUD controls while Garage is open!
-	if _top_bar != null: _top_bar.visible = not v
-	if _steer_box != null: _steer_box.visible = not v
-	if _right_box != null: _right_box.visible = not v
-	if _speed_lines != null and v: _speed_lines.visible = false
-	if _banner_lbl != null and v: _banner_lbl.visible = false
-	if _flip_btn != null and v: _flip_btn.visible = false
+	_garage_visible = v
+	_garage_overlay.visible = v
 	if v:
-		_start_panel.visible = false
-		reset_slider()
+		_start_overlay.visible = false
+		_pause_overlay.visible = false
+		_finish_overlay.visible = false
+		_racing_active = false
 		_refresh_garage_ui()
+	else:
+		_start_overlay.visible = _start_visible
+		_racing_active = not _start_visible
+	_sync_racing_hud_visibility()
 
-func is_racing_hud_hidden() -> bool:
-	return (not _top_bar.visible) and (not _steer_box.visible) and (not _right_box.visible)
+func _sync_racing_hud_visibility() -> void:
+	var show_race := _racing_active and not _garage_visible and not _start_overlay.visible
+	_top_bar.visible = show_race
+	_bottom_hud.visible = show_race
+	if not show_race:
+		_stunt_cluster.visible = false
+		_banner_panel.visible = false
 
-func show_finish(rank_text: String, race_time: float, diamonds: int, cr_earned: int, cup_text: String = "", has_next_cup: bool = false, next_btn_text: String = "RACE AGAIN") -> void:
-	_finish_title.text = "GT CUP COMPLETE!" if (cup_text != "" and not has_next_cup) else "FINISH!"
-	_finish_stats.text = "%s  |  %s  |  DIA +%d  |  +%d CR" % [rank_text, format_time(race_time), diamonds, cr_earned]
-	_finish_cup_lbl.text = cup_text
-	_finish_cup_lbl.visible = (cup_text != "")
-	_is_cup_next = has_next_cup
-	_finish_primary_btn.text = next_btn_text
-	_finish_panel.visible = true
+func set_paused_ui(is_paused: bool) -> void:
+	_pause_overlay.visible = is_paused
+
+func show_banner(text: String, duration: float = 1.4) -> void:
+	if not _top_bar.visible:
+		return
+	_banner_lbl.text = text
+	_banner_panel.visible = true
+	_banner_timer = duration
+
+func show_finish(rank_text: String, frozen_time_str: String, cr_earned: int, cup_text: String = "", next_btn_text: String = "RACE AGAIN") -> void:
+	_fin_title_lbl.text = "FINISH!  " + rank_text
+	_fin_time_lbl.text = frozen_time_str
+	_fin_rewards_lbl.text = "+" + str(cr_earned) + " CR EARNED"
+	_fin_cup_lbl.text = cup_text
+	_fin_cup_lbl.visible = not cup_text.is_empty()
+	_fin_next_btn.text = next_btn_text
+	_finish_overlay.visible = true
+	_stunt_cluster.visible = false
 
 func update_hud(
-	dt: float,
 	mph: float,
-	gear: int,
-	nitro: float,
+	gear_i: int,
+	nitro_val: float,
 	nitro_cap: float,
-	nitro_active: bool,
-	airborne: bool,
-	rank: int,
-	total: int,
-	diamonds: int,
-	credits: int,
-	race_time: float,
-	player_prog: float,
-	rival_progs: Array
+	surge_active: bool,
+	rank_str: String,
+	prog_frac: float,
+	time_str: String,
+	credits_val: int,
+	is_airborne: bool,
+	nitro_active: bool
 ) -> void:
-	var ord := ["1ST", "2ND", "3RD", "4TH"]
-	_pos_lbl.text = "%s / %d" % [ord[clampi(rank - 1, 0, 3)], total]
-	_timer_lbl.text = format_time(race_time)
-	_dia_lbl.text = "DIA %d" % diamonds
-	_cr_lbl.text = "CR %d" % credits
-	_mph_lbl.text = "%d MPH" % int(round(mph))
-	_gear_lbl.text = "G%d" % clampi(gear, 1, 7)
+	if not _top_bar.visible:
+		return
+	_rank_lbl.text = rank_str
+	_timer_lbl.text = time_str
+	_cr_lbl.text = str(credits_val) + " CR"
+	_prog_fill.anchor_right = clampf(prog_frac, 0.0, 1.0)
+	_prog_pct_lbl.text = str(int(clampf(prog_frac, 0.0, 1.0) * 100.0)) + "%"
+	_mph_lbl.text = str(int(roundf(mph))) + " MPH"
+	_gear_lbl.text = "G" + str(gear_i)
+	_nitro_bar_fill.anchor_right = clampf(nitro_val / maxf(1.0, nitro_cap), 0.0, 1.0)
+	_nitro_bar_fill.color = Color(1.0, 0.36, 0.88) if surge_active else (Color(0.24, 0.98, 1.0) if nitro_val >= 35.0 else Color(0.18, 0.62, 0.90))
 
-	var frac := clampf(nitro / maxf(1.0, nitro_cap), 0.0, 1.0)
-	var bg_w := maxf(10.0, _nitro_bg.size.x)
-	_nitro_fill.position = Vector2.ZERO
-	_nitro_fill.size = Vector2(bg_w * frac, _nitro_bg.size.y)
-	_nitro_fill.color = Color(0.22, 0.96, 1.0) if not nitro_active else Color(1.0, 0.35, 0.92)
-	_speed_lines.visible = nitro_active and not _garage_panel.visible
-	if _speed_lines.visible:
-		_streak_t += dt * 24.0
-		for i in range(_speed_streaks.size()):
-			var a := 0.24 + 0.26 * absf(sin(_streak_t + float(i) * 0.9))
-			_speed_streaks[i].color.a = a
+	# SURGE button lights up when nitro >= 35%
+	var surge_ready := nitro_val >= 35.0 and not surge_active
+	_surge_btn.add_theme_stylebox_override("normal", _surge_ready_style if surge_ready else _surge_dim_style)
+	_surge_btn.text = "SURGING!" if surge_active else ("SURGE!" if surge_ready else "SURGE 35%")
 
-	if _flip_btn != null:
-		_flip_btn.visible = airborne and not _start_panel.visible and not _garage_panel.visible and not _finish_panel.visible
+	# Airborne stunt buttons appear ONLY while airborne & racing
+	_stunt_cluster.visible = is_airborne and (not _finish_overlay.visible) and (not _pause_overlay.visible)
 
-	var bar_w := maxf(40.0, _progress_bar.size.x - 18.0)
-	var bar_h := _progress_bar.size.y
-	for i in range(mini(_rival_dots.size(), rival_progs.size())):
-		var p: float = clampf(float(rival_progs[i]), 0.0, 1.0)
-		_rival_dots[i].position = Vector2(4.0 + p * bar_w, bar_h * 0.5 - 5.0)
-	_player_dot.position = Vector2(2.0 + clampf(player_prog, 0.0, 1.0) * bar_w, bar_h * 0.5 - 7.0)
+	# Speed lines scale with speed + Nitro + Surge
+	var line_alpha := clampf((mph - 165.0) / 145.0, 0.0, 0.72)
+	if nitro_active:
+		line_alpha = maxf(line_alpha, 0.55)
+	if surge_active:
+		line_alpha = 0.95
+	_speed_lines.modulate.a = line_alpha
+
+func _get_slider_canvas_rect() -> Rect2:
+	if _slider_inner == null:
+		return Rect2(20, 560, 260, 88)
+	return _slider_inner.get_global_rect()
+
+func get_slider_css_rect() -> Array:
+	var r := _get_slider_canvas_rect()
+	var vp := get_viewport().get_visible_rect().size
+	var css := _css_viewport()
+	var sx := css.x / maxf(1.0, vp.x)
+	var sy := css.y / maxf(1.0, vp.y)
+	return [r.position.x * sx, r.position.y * sy, r.size.x * sx, r.size.y * sy]
+
+func get_reverse_btn_css_rect() -> Array:
+	if _reverse_btn == null or not _reverse_btn.is_visible_in_tree():
+		return []
+	var r := _reverse_btn.get_global_rect()
+	var vp := get_viewport().get_visible_rect().size
+	var css := _css_viewport()
+	var sx := css.x / maxf(1.0, vp.x)
+	var sy := css.y / maxf(1.0, vp.y)
+	return [r.position.x * sx, r.position.y * sy, r.size.x * sx, r.size.y * sy]
+
+func get_surge_btn_css_rect() -> Array:
+	if _surge_btn == null or not _surge_btn.is_visible_in_tree():
+		return []
+	var r := _surge_btn.get_global_rect()
+	var vp := get_viewport().get_visible_rect().size
+	var css := _css_viewport()
+	var sx := css.x / maxf(1.0, vp.x)
+	var sy := css.y / maxf(1.0, vp.y)
+	return [r.position.x * sx, r.position.y * sy, r.size.x * sx, r.size.y * sy]
+
+func _map_x_to_steer(canvas_x: float) -> float:
+	var r := _get_slider_canvas_rect()
+	var pad := maxf(16.0, r.size.x * 0.08)
+	var x0 := r.position.x + pad
+	var x1 := r.position.x + r.size.x - pad
+	var norm := ((canvas_x - x0) / maxf(10.0, x1 - x0)) * 2.0 - 1.0
+	return clampf(norm, -1.0, 1.0)
+
+func _input(event: InputEvent) -> void:
+	if not _bottom_hud.visible or _pause_overlay.visible or _finish_overlay.visible:
+		return
+	var vp_sz := get_viewport().get_visible_rect().size
+	var r := _get_slider_canvas_rect()
+	var left_zone_max_x := maxf(r.position.x + r.size.x + 48.0, vp_sz.x * 0.50)
+
+	if event is InputEventScreenTouch:
+		var st: InputEventScreenTouch = event
+		if st.pressed:
+			if _slider_touch_id == -1 and st.position.x <= left_zone_max_x and st.position.y >= 80.0:
+				_slider_touch_id = st.index
+				_slider_target = _map_x_to_steer(st.position.x)
+				steer_value = _slider_target
+		else:
+			if st.index == _slider_touch_id:
+				_slider_touch_id = -1
+				_slider_target = 0.0
+	elif event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event
+		if sd.index == _slider_touch_id:
+			_slider_target = _map_x_to_steer(sd.position.x)
+			steer_value = _slider_target
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				if mb.position.x <= left_zone_max_x and mb.position.y >= 80.0:
+					_slider_mouse_down = true
+					_slider_target = _map_x_to_steer(mb.position.x)
+					steer_value = _slider_target
+			else:
+				if _slider_mouse_down:
+					_slider_mouse_down = false
+					_slider_target = 0.0
+	elif event is InputEventMouseMotion:
+		var mm: InputEventMouseMotion = event
+		if _slider_mouse_down:
+			_slider_target = _map_x_to_steer(mm.position.x)
+			steer_value = _slider_target
+	elif event is InputEventKey and event.pressed and not event.echo:
+		var kc: int = event.keycode
+		if kc == KEY_SHIFT or kc == KEY_X:
+			surge_requested.emit()
+		elif kc == KEY_Q or kc == KEY_F:
+			stunt_requested.emit("barrel_roll")
+		elif kc == KEY_E or kc == KEY_W:
+			stunt_requested.emit("front_flip")
+		elif kc == KEY_R or kc == KEY_S:
+			stunt_requested.emit("backflip")
+		elif kc == KEY_ESCAPE:
+			pause_toggled.emit()
+
+func _process(dt: float) -> void:
+	_apply_responsive_layout()
+
+	# Keyboard fallback steering + Nitro hold
+	var kb_steer := 0.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		kb_steer -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		kb_steer += 1.0
+
+	var pointer_active := (_slider_touch_id != -1) or _slider_mouse_down
+	if pointer_active:
+		steer_value = lerpf(steer_value, _slider_target, minf(1.0, dt * 32.0))
+	elif absf(kb_steer) > 0.01:
+		steer_value = lerpf(steer_value, kb_steer, minf(1.0, dt * 18.0))
+	else:
+		steer_value = lerpf(steer_value, 0.0, minf(1.0, dt * 22.0))
+		if absf(steer_value) < 0.006:
+			steer_value = 0.0
+
+	nitro_held = _nitro_btn_down or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_UP)
+	brake_held = Input.is_key_pressed(KEY_DOWN)
+
+	_update_slider_visual()
 
 	if _banner_timer > 0.0:
 		_banner_timer -= dt
 		if _banner_timer <= 0.0:
-			_banner_lbl.visible = false
+			_banner_panel.visible = false
 
-func _process(dt: float) -> void:
-	_apply_responsive_scale()
-	_update_slider_visual(dt)
+	if _surge_flash_alpha > 0.0:
+		_surge_flash_alpha = maxf(0.0, _surge_flash_alpha - dt * 1.9)
+		_surge_flash.color = Color(0.18, 0.90, 1.0, _surge_flash_alpha * 0.45)
+
+func _update_slider_visual() -> void:
+	if _slider_inner == null or _slider_thumb == null:
+		return
+	var sz := _slider_inner.size
+	if sz.x < 20.0:
+		return
+	var pad := maxf(16.0, sz.x * 0.08)
+	var track_w := maxf(10.0, sz.x - pad * 2.0)
+	var cx := sz.x * 0.5
+	var cy := sz.y * 0.45
+	var tx := pad + (steer_value * 0.5 + 0.5) * track_w
+	var thumb_w := 34.0
+	_slider_thumb.size = Vector2(thumb_w, thumb_w)
+	_slider_thumb.position = Vector2(tx - thumb_w * 0.5, cy - thumb_w * 0.5)
+
+	if steer_value < -0.01:
+		_slider_fill_l.position = Vector2(tx, cy - 6.0)
+		_slider_fill_l.size = Vector2(maxf(0.0, cx - tx), 12.0)
+		_slider_fill_r.size = Vector2.ZERO
+	elif steer_value > 0.01:
+		_slider_fill_r.position = Vector2(cx, cy - 6.0)
+		_slider_fill_r.size = Vector2(maxf(0.0, tx - cx), 12.0)
+		_slider_fill_l.size = Vector2.ZERO
+	else:
+		_slider_fill_l.size = Vector2.ZERO
+		_slider_fill_r.size = Vector2.ZERO
 
 func _probe_safe_insets() -> void:
-	if _safe_probed or not OS.has_feature("web"):
+	if not OS.has_feature("web"):
 		return
-	_safe_probed = true
-	var res = JavaScriptBridge.eval("(function(){try{var d=document.createElement('div');d.style.cssText='position:fixed;left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);visibility:hidden;';document.body.appendChild(d);var cs=getComputedStyle(d);var l=parseFloat(cs.left)||0;var r=parseFloat(cs.right)||0;var b=parseFloat(cs.bottom)||0;d.remove();return l+','+r+','+b;}catch(e){return '0,0,0';}})()")
-	if res is String:
-		var parts := (res as String).split(",")
-		if parts.size() == 3:
-			_safe_left_css = float(parts[0])
-			_safe_right_css = float(parts[1])
-			_safe_bottom_css = float(parts[2])
+	var js := "(function(){var w=window.innerWidth||1280,h=window.innerHeight||720;var mobile=(Math.min(w,h)<=520);var land=(w>h);return JSON.stringify({l:(mobile&&land)?44:12,r:(mobile&&land)?28:12,t:(mobile&&!land)?28:8,b:mobile?42:18});})()"
+	var res = JavaScriptBridge.eval(js)
+	if res != null:
+		var d = JSON.parse_string(str(res))
+		if typeof(d) == TYPE_DICTIONARY:
+			_safe_left = float(d.get("l", 12.0))
+			_safe_right = float(d.get("r", 12.0))
+			_safe_top = float(d.get("t", 8.0))
+			_safe_bottom = float(d.get("b", 42.0))
 
 func _css_viewport() -> Vector2:
 	if OS.has_feature("web"):
-		var w = JavaScriptBridge.eval("window.innerWidth")
-		var h = JavaScriptBridge.eval("window.innerHeight")
-		if (w is int or w is float) and (h is int or h is float) and float(w) > 1.0 and float(h) > 1.0:
+		var w = JavaScriptBridge.eval("window.innerWidth || 1280")
+		var h = JavaScriptBridge.eval("window.innerHeight || 720")
+		if w != null and h != null:
 			return Vector2(float(w), float(h))
-	var win := DisplayServer.window_get_size()
-	return Vector2(float(win.x), float(win.y))
+	return get_viewport().get_visible_rect().size
 
-func _apply_responsive_scale() -> void:
-	_probe_safe_insets()
-	var css := _css_viewport()
+func _apply_responsive_layout() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	if vp.x < 2.0 or vp.y < 2.0 or css.x < 2.0:
+	if vp.x < 10.0 or vp.y < 10.0:
 		return
-	var screen_scale := css.x / vp.x
-	var portrait := css.y > css.x
-	var is_mobile := css.x <= 960.0 or portrait
-	var is_mobile_landscape := (not portrait) and css.x <= 960.0 and (css.x / maxf(1.0, css.y)) >= 1.5
+	var portrait := vp.y > vp.x
+	var compact := minf(vp.x, vp.y) < 520.0
+	var sl := _safe_left if (compact and not portrait) else 14.0
+	var sr := _safe_right if (compact and not portrait) else 14.0
+	var st := _safe_top if (compact and portrait) else 10.0
+	var sb := maxf(40.0, _safe_bottom) if compact else 20.0
 
-	# Safe-area margins: Dynamic Island left/right + iOS Safari bottom URL bar clearance!
-	var min_side_css := 52.0 if is_mobile_landscape else 14.0
-	var min_bot_css := 36.0 if is_mobile else 16.0
-	var pad_l_vp := int(round(maxf(_safe_left_css, min_side_css) / maxf(0.05, screen_scale)))
-	var pad_r_vp := int(round(maxf(_safe_right_css, min_side_css) / maxf(0.05, screen_scale)))
-	var pad_b_vp := int(round(maxf(_safe_bottom_css, min_bot_css) / maxf(0.05, screen_scale)))
+	# Speed lines around viewport center
+	var center := vp * 0.5
+	var rad := minf(vp.x, vp.y) * 0.38
+	for c in _speed_lines.get_children():
+		var ang: float = float(c.get_meta("ang"))
+		c.position = center + Vector2(cos(ang), sin(ang)) * rad
 
-	var desired := 60.0 / maxf(1.0, 74.0 * screen_scale)
-	desired = clampf(desired, 1.0, 3.2)
+	# Top bar layout (zero overlap with Dynamic Island / notch)
+	var left_pill: Control = _top_bar.get_node("LeftPill")
+	var mid_bar: Control = _top_bar.get_node("MidBar")
+	var right_btns: Control = _top_bar.get_node("RightBtns")
+	left_pill.position = Vector2(sl, st)
+	right_btns.position = Vector2(vp.x - right_btns.size.x - sr, st)
 	if portrait:
-		desired = minf(desired, 1.65)
-	_ui_scale = desired
+		mid_bar.position = Vector2((vp.x - mid_bar.size.x) * 0.5, st + 46.0)
+	else:
+		mid_bar.position = Vector2((vp.x - mid_bar.size.x) * 0.5, st + 4.0)
 
-	if _steer_box != null:
-		_steer_box.offset_left = pad_l_vp
-		_steer_box.offset_right = pad_l_vp + 228
-		_steer_box.offset_bottom = -pad_b_vp
-		_steer_box.offset_top = -pad_b_vp - 78
-		_steer_box.pivot_offset = Vector2(0.0, _steer_box.size.y)
-		_steer_box.scale = Vector2(desired, desired)
-	if _right_box != null:
-		_right_box.offset_right = -pad_r_vp
-		_right_box.offset_left = -pad_r_vp - 336
-		_right_box.offset_bottom = -pad_b_vp
-		_right_box.offset_top = -pad_b_vp - 138
-		_right_box.pivot_offset = Vector2(_right_box.size.x, _right_box.size.y)
-		_right_box.scale = Vector2(desired, desired)
+	# Banner cleanly BELOW top progress bar with zero overlap!
+	_banner_panel.position = Vector2((vp.x - _banner_panel.size.x) * 0.5, (st + 92.0) if portrait else (st + 64.0))
 
-	var top_scale := 2.45 if portrait else clampf(desired, 1.0, 1.80)
-	if _top_bar != null:
-		if _prog_panel != null:
-			_prog_panel.visible = not portrait
-		if _cr_lbl != null:
-			_cr_lbl.visible = not portrait
-		_top_bar.add_theme_constant_override("margin_left", int(round(float(pad_l_vp) / top_scale)))
-		_top_bar.add_theme_constant_override("margin_right", int(round(float(pad_r_vp) / top_scale)))
-		_top_bar.pivot_offset = Vector2.ZERO
-		_top_bar.scale = Vector2(top_scale, top_scale)
-		_top_bar.offset_right = vp.x * (1.0 / top_scale - 1.0)
-		_top_bar.position.y = 0.0
+	# Bottom-left Slide-to-Steer raised cleanly above Safari URL bar
+	var slider_w := clampf(vp.x * (0.44 if portrait else 0.28), 168.0, 290.0)
+	var slider_h := 82.0 if compact else 92.0
+	_left_box.position = Vector2(sl, vp.y - slider_h - sb)
+	_left_box.size = Vector2(slider_w, slider_h)
 
-	if _banner_lbl != null and _top_bar != null:
-		var top_bottom := maxf(54.0, _top_bar.size.y) * top_scale
-		_banner_lbl.offset_top = top_bottom + 14.0
-		_banner_lbl.pivot_offset = Vector2(_banner_lbl.size.x * 0.5, 0.0)
-		var bscale := clampf(desired * 0.92, 1.0, 2.0)
-		_banner_lbl.scale = Vector2(bscale, bscale)
+	# Bottom-right Speedometer + SURGE & NITRO raised cleanly above Safari URL bar
+	var rw := clampf(vp.x * (0.46 if portrait else 0.26), 192.0, 268.0)
+	_right_box.size = Vector2(rw, 130.0)
+	_right_box.position = Vector2(vp.x - rw - sr, vp.y - 132.0 - sb)
 
-	if _rotate_hint != null:
-		_rotate_hint.visible = portrait and _start_panel != null and _start_panel.visible
-	if _tilt_btn != null:
-		_tilt_btn.visible = not portrait
-	if _mute_btn != null:
-		_mute_btn.visible = not portrait
+	# Airborne Stunt Cluster cleanly above Bottom-Right boost buttons
+	_stunt_cluster.position = Vector2(vp.x - 144.0 - sr, vp.y - 284.0 - sb)
 
-	if _start_card != null:
-		var card_scale := 1.0
-		if portrait:
-			var fit := (css.x * 0.94) / maxf(1.0, 600.0 * screen_scale)
-			card_scale = clampf(fit, 1.0, 2.4)
-		elif is_mobile_landscape:
-			var fit_h := (css.y * 0.88) / maxf(1.0, 370.0 * screen_scale)
-			card_scale = clampf(fit_h, 0.88, 1.65)
-		_start_card.pivot_offset = _start_card.size * 0.5
-		_start_card.scale = Vector2(card_scale, card_scale)
+	# Main menu TrackGrid columns adapt cleanly to portrait vs landscape
+	var grid: GridContainer = _start_card.find_child("TrackGrid", true, false)
+	if grid != null:
+		grid.columns = 2 if portrait else 4
+	_start_card.custom_minimum_size = Vector2(minf(vp.x - 24.0, 360.0 if portrait else 640.0), 0.0)
 
-	# Unobstructed 3D Garage layout: Right 48% in landscape, Bottom 48% in portrait!
-	if _garage_card != null:
-		_garage_card.scale = Vector2.ONE
-		_garage_card.pivot_offset = Vector2.ZERO
-		if portrait:
-			_garage_card.anchor_left = 0.03
-			_garage_card.anchor_right = 0.97
-			_garage_card.anchor_top = 0.48
-			_garage_card.anchor_bottom = 0.97
-			_garage_card.offset_left = 0; _garage_card.offset_right = 0
-			_garage_card.offset_top = 0; _garage_card.offset_bottom = -pad_b_vp * 0.5
-		else:
-			_garage_card.anchor_left = 0.50
-			_garage_card.anchor_right = 0.98
-			_garage_card.anchor_top = 0.04
-			_garage_card.anchor_bottom = 0.96
-			_garage_card.offset_left = 0; _garage_card.offset_right = -pad_r_vp * 0.4
-			_garage_card.offset_top = 0; _garage_card.offset_bottom = 0
+	# Garage panel: unobstructed 3D car on left (landscape) or top (portrait)!
+	if portrait:
+		var gh := vp.y * 0.52
+		_garage_panel.position = Vector2(10.0, vp.y - gh - 14.0)
+		_garage_panel.size = Vector2(vp.x - 20.0, gh)
+	else:
+		var gw := clampf(vp.x * 0.44, 320.0, 480.0)
+		_garage_panel.position = Vector2(vp.x - gw - sr, st + 6.0)
+		_garage_panel.size = Vector2(gw, vp.y - st - 22.0)

@@ -484,53 +484,55 @@ func update_visuals(
 	has_ground: bool,
 	pitch_rad: float = 0.0,
 	roll_rad: float = 0.0,
-	flip_angle: float = 0.0,
-	drifting: bool = false
+	roll_stunt_rad: float = 0.0,
+	pitch_stunt_rad: float = 0.0,
+	drifting: bool = false,
+	surge_active: bool = false
 ) -> void:
-	# Non-clipping suspension squat + pitch/roll clearance lift!
-	# Tires stay strictly >= asphalt Y on every car (including Baja Trophy).
-	var pitch_lift := absf(sin(pitch_rad)) * half_len * 0.52 + absf(sin(roll_rad)) * half_wid * 0.30
-	var squash := clampf(1.0 + susp_offset * 0.42, 0.88, 1.04)
-	body_pivot.scale = Vector3(1.0 + (1.0 - squash) * 0.25, squash, 1.0)
-	body_pivot.position.y = maxf(0.02, pitch_lift + maxf(0.0, susp_offset * 0.35))
+	var pitch_lift := absf(sin(pitch_rad)) * half_len * 0.42 + absf(sin(roll_rad)) * half_wid * 0.25
+	var squash := clampf(1.0 + susp_offset * 0.35, 0.90, 1.04)
+	body_pivot.scale = Vector3(1.0 + (1.0 - squash) * 0.22, squash, 1.0)
+	body_pivot.position.y = maxf(0.02, pitch_lift + maxf(0.0, susp_offset * 0.28))
 
 	if flip_pivot != null:
-		flip_pivot.rotation.z = roll_rad + flip_angle
+		flip_pivot.rotation.z = roll_rad + roll_stunt_rad
+		flip_pivot.rotation.x = pitch_stunt_rad
 
-	# Spin wheels & steer front wheels
-	_wheel_spin += speed_mps * dt * 2.8
+	_wheel_spin += speed_mps * dt * 2.9
 	for w in wheel_nodes:
 		if is_instance_valid(w):
 			w.rotation.x = -_wheel_spin
 	for fw in front_wheel_nodes:
 		if is_instance_valid(fw):
-			fw.rotation.y = lerpf(fw.rotation.y, -steer_val * 0.34, minf(1.0, dt * 14.0))
+			fw.rotation.y = lerpf(fw.rotation.y, -steer_val * 0.36, minf(1.0, dt * 15.0))
 
 	if tail_mat != null:
-		tail_mat.emission_energy_multiplier = 4.5 if braking else 2.2
+		tail_mat.emission_energy_multiplier = 5.0 if braking else 2.2
 
 	if flame_left != null and flame_right != null:
-		flame_left.visible = nitro_active
-		flame_right.visible = nitro_active
-		if nitro_active:
-			_flame_time += dt * 36.0
-			var pulse := 0.88 + 0.24 * sin(_flame_time)
-			var pulse2 := 0.88 + 0.24 * cos(_flame_time * 1.17)
-			flame_left.scale = Vector3(1.0, 1.0, pulse * 1.28)
-			flame_right.scale = Vector3(1.0, 1.0, pulse2 * 1.28)
+		var show_flames := nitro_active or surge_active
+		flame_left.visible = show_flames
+		flame_right.visible = show_flames
+		if show_flames:
+			_flame_time += dt * (52.0 if surge_active else 38.0)
+			var pulse := 0.88 + 0.26 * sin(_flame_time)
+			var pulse2 := 0.88 + 0.26 * cos(_flame_time * 1.17)
+			var w_sc := 1.45 if surge_active else 1.05
+			var l_sc := 2.05 if surge_active else 1.38
+			flame_left.scale = Vector3(w_sc, w_sc, pulse * l_sc)
+			flame_right.scale = Vector3(w_sc, w_sc, pulse2 * l_sc)
 
 	if drift_smoke != null:
-		drift_smoke.visible = drifting and height_above_ground < 0.6
+		drift_smoke.visible = drifting and height_above_ground < 0.85
 		if drift_smoke.visible:
 			_smoke_time += dt * 18.0
 			drift_smoke.scale = Vector3(1.0, 0.85 + 0.25 * sin(_smoke_time), 0.9 + 0.2 * cos(_smoke_time))
 
 	if shadow_mesh != null:
-		shadow_mesh.visible = has_ground and height_above_ground < 55.0 and ground_normal.y > 0.5
+		shadow_mesh.visible = has_ground and height_above_ground < 55.0 and ground_normal.y > 0.55
 		if shadow_mesh.visible:
 			var h := maxf(0.0, height_above_ground)
 			shadow_mesh.global_position = ground_pos + ground_normal * 0.09
 			shadow_mesh.global_rotation = Vector3(-PI * 0.5, global_rotation.y, 0.0)
 			var sc := clampf(1.0 - h * 0.015, 0.42, 1.0)
 			shadow_mesh.scale = Vector3(sc, sc, 1.0)
-			shadow_mat.albedo_color.a = clampf(0.86 - h * 0.014, 0.20, 0.86)

@@ -1,1202 +1,946 @@
 extends Node3D
 class_name TrackBuilder
 
-const TRACK_LENGTH: float = 15800.0
-const FINISH_DECK_END: float = 16320.0
-const ROAD_HALF_WIDTH: float = 11.0
-const CAR_MAX_LATERAL: float = 9.55
-const STEP_S: float = 6.0
+const ROAD_HALF_WIDTH: float = 11.8
+const LOOP_HALF_WIDTH: float = 11.2
+const WALL_HEIGHT: float = 3.5
+const WALL_CANT: float = 0.45
 
-const TRACK_NAMES := [
-	"SUNSET SKYWAY",
-	"HOT WHEELS MEGA LOOP",
-	"NEON CANYON TWILIGHT",
-]
-
-# 7 elevated sky-drop decks calibrated for ~118-124s full race duration
-const DECKS := [
-	{"id": 0, "s_start": -40.0,    "s_end": 2160.0,  "y": 210.0, "ramp_start": 2102.0, "ramp_h": 8.5},
-	{"id": 1, "s_start": 2150.0,   "s_end": 4320.0,  "y": 176.0, "ramp_start": 4262.0, "ramp_h": 8.5},
-	{"id": 2, "s_start": 4310.0,   "s_end": 6480.0,  "y": 142.0, "ramp_start": 6422.0, "ramp_h": 8.5},
-	{"id": 3, "s_start": 6470.0,   "s_end": 8640.0,  "y": 108.0, "ramp_start": 8582.0, "ramp_h": 8.5},
-	{"id": 4, "s_start": 8630.0,   "s_end": 10800.0, "y": 74.0,  "ramp_start": 10742.0, "ramp_h": 8.5},
-	{"id": 5, "s_start": 10790.0,  "s_end": 12960.0, "y": 40.0,  "ramp_start": 12902.0, "ramp_h": 8.5},
-	{"id": 6, "s_start": 12950.0,  "s_end": 16320.0, "y": 12.0,  "ramp_start": 99999.0, "ramp_h": 0.0},
-]
-
-# Real drivable 360-degree helical Hot Wheels vertical loops on Track 1
-const LOOPS := [
-	{"deck_id": 0, "s_start": 340.0,  "radius": 24.0, "arc_len": 150.8, "helix_x": 26.0},
-	{"deck_id": 2, "s_start": 4680.0, "radius": 24.0, "arc_len": 150.8, "helix_x": -26.0},
-]
-
-# Track 1 elevated split upper/lower express risk-reward bridges (clear of loops)
-const SPLIT_BRIDGES := [
-	{"deck_id": 0, "s_start": 860.0,  "s_end": 1480.0, "lat_min": 2.2,  "lat_max": 9.8,  "y_lift": 4.4},
-	{"deck_id": 2, "s_start": 5180.0, "s_end": 5820.0, "lat_min": -9.8, "lat_max": -2.2, "y_lift": 4.4},
-	{"deck_id": 4, "s_start": 9180.0, "s_end": 9820.0, "lat_min": 2.2,  "lat_max": 9.8,  "y_lift": 4.4},
+const TRACK_CATALOG := [
+	{
+		"id": 0, "name": "SKY DROP HIGHWAY", "subtitle": "Sunset Skyway • Mega Loop • 5 Sky-Drops",
+		"sky_top": Color(0.08, 0.06, 0.24), "sky_mid": Color(0.46, 0.16, 0.42), "sky_hor": Color(1.0, 0.46, 0.22),
+		"sun_col": Color(1.0, 0.72, 0.42), "fog_col": Color(0.48, 0.20, 0.36),
+		"rail_l": Color(0.06, 0.94, 1.0), "rail_r": Color(1.0, 0.20, 0.84), "arch_col": Color(0.10, 0.90, 1.0),
+		"asphalt_tint": Color(0.055, 0.065, 0.115), "mtn_col": Color(0.15, 0.09, 0.26),
+		"loops": [0, 3], "splits": [1, 4], "curve_scale": 1.0, "seed": 11
+	},
+	{
+		"id": 1, "name": "SUNSET CANYON RUN", "subtitle": "Desert Hairpins • Red-Rock Split Decks • Loop",
+		"sky_top": Color(0.16, 0.05, 0.18), "sky_mid": Color(0.68, 0.20, 0.24), "sky_hor": Color(1.0, 0.56, 0.18),
+		"sun_col": Color(1.0, 0.66, 0.26), "fog_col": Color(0.58, 0.22, 0.20),
+		"rail_l": Color(1.0, 0.52, 0.08), "rail_r": Color(1.0, 0.22, 0.42), "arch_col": Color(1.0, 0.62, 0.12),
+		"asphalt_tint": Color(0.08, 0.055, 0.075), "mtn_col": Color(0.28, 0.10, 0.12),
+		"loops": [1, 4], "splits": [0, 2, 3], "curve_scale": 1.18, "seed": 23
+	},
+	{
+		"id": 2, "name": "NEON CLOUD SPRINT", "subtitle": "Cloud-Sea Chicanes • Dual Boost Rings • Loop",
+		"sky_top": Color(0.04, 0.05, 0.22), "sky_mid": Color(0.28, 0.10, 0.52), "sky_hor": Color(0.95, 0.22, 0.72),
+		"sun_col": Color(1.0, 0.52, 0.88), "fog_col": Color(0.32, 0.12, 0.48),
+		"rail_l": Color(0.08, 0.96, 1.0), "rail_r": Color(0.98, 0.16, 0.90), "arch_col": Color(0.98, 0.22, 0.88),
+		"asphalt_tint": Color(0.045, 0.055, 0.12), "mtn_col": Color(0.12, 0.07, 0.28),
+		"loops": [0, 2], "splits": [1, 3, 4], "curve_scale": 1.12, "seed": 37
+	},
+	{
+		"id": 3, "name": "ALPINE GLACIER DROP", "subtitle": "Twilight Ice Peaks • Steep Drops • Glacier Loop",
+		"sky_top": Color(0.04, 0.09, 0.24), "sky_mid": Color(0.14, 0.34, 0.58), "sky_hor": Color(0.56, 0.86, 1.0),
+		"sun_col": Color(0.84, 0.96, 1.0), "fog_col": Color(0.18, 0.34, 0.52),
+		"rail_l": Color(0.22, 0.96, 1.0), "rail_r": Color(0.45, 0.72, 1.0), "arch_col": Color(0.32, 0.94, 1.0),
+		"asphalt_tint": Color(0.045, 0.075, 0.13), "mtn_col": Color(0.12, 0.22, 0.38),
+		"loops": [1, 3], "splits": [0, 2, 4], "curve_scale": 1.08, "seed": 53
+	},
+	{
+		"id": 4, "name": "VOLCANO RIDGE CIRCUIT", "subtitle": "Lava Ridges • High-Bank Sweepers • Chasm Loop",
+		"sky_top": Color(0.12, 0.03, 0.08), "sky_mid": Color(0.52, 0.12, 0.10), "sky_hor": Color(1.0, 0.42, 0.08),
+		"sun_col": Color(1.0, 0.54, 0.16), "fog_col": Color(0.44, 0.14, 0.10),
+		"rail_l": Color(1.0, 0.38, 0.06), "rail_r": Color(1.0, 0.80, 0.12), "arch_col": Color(1.0, 0.45, 0.08),
+		"asphalt_tint": Color(0.075, 0.045, 0.05), "mtn_col": Color(0.22, 0.06, 0.06),
+		"loops": [0, 4], "splits": [1, 2, 3], "curve_scale": 1.22, "seed": 71
+	},
+	{
+		"id": 5, "name": "EMERALD COAST SKYWAY", "subtitle": "Coastal Sky-Bridges • Flowing Viaducts • Loop",
+		"sky_top": Color(0.04, 0.12, 0.22), "sky_mid": Color(0.10, 0.42, 0.46), "sky_hor": Color(0.96, 0.68, 0.34),
+		"sun_col": Color(1.0, 0.84, 0.52), "fog_col": Color(0.16, 0.38, 0.42),
+		"rail_l": Color(0.08, 0.98, 0.66), "rail_r": Color(0.12, 0.88, 1.0), "arch_col": Color(0.10, 0.96, 0.68),
+		"asphalt_tint": Color(0.04, 0.08, 0.095), "mtn_col": Color(0.08, 0.22, 0.26),
+		"loops": [1, 3], "splits": [0, 2, 4], "curve_scale": 1.05, "seed": 89
+	},
+	{
+		"id": 6, "name": "STORMFRONT SPIRE", "subtitle": "Electric-Violet Storm • Twin 360 Loops • Spires",
+		"sky_top": Color(0.05, 0.03, 0.16), "sky_mid": Color(0.24, 0.10, 0.42), "sky_hor": Color(0.56, 0.30, 0.88),
+		"sun_col": Color(0.76, 0.68, 1.0), "fog_col": Color(0.22, 0.12, 0.38),
+		"rail_l": Color(0.68, 0.36, 1.0), "rail_r": Color(0.14, 0.94, 1.0), "arch_col": Color(0.74, 0.44, 1.0),
+		"asphalt_tint": Color(0.05, 0.045, 0.115), "mtn_col": Color(0.12, 0.07, 0.24),
+		"loops": [0, 2, 4], "splits": [1, 3], "curve_scale": 1.15, "seed": 107
+	},
+	{
+		"id": 7, "name": "STARLIGHT ORBITAL", "subtitle": "Space-Twilight Highway • Mega Leaps • Orbital Loop",
+		"sky_top": Color(0.015, 0.02, 0.09), "sky_mid": Color(0.08, 0.10, 0.32), "sky_hor": Color(0.26, 0.48, 0.96),
+		"sun_col": Color(0.72, 0.88, 1.0), "fog_col": Color(0.08, 0.12, 0.32),
+		"rail_l": Color(0.18, 0.86, 1.0), "rail_r": Color(1.0, 0.82, 0.22), "arch_col": Color(0.24, 0.88, 1.0),
+		"asphalt_tint": Color(0.035, 0.05, 0.11), "mtn_col": Color(0.06, 0.08, 0.22),
+		"loops": [0, 3], "splits": [1, 2, 4], "curve_scale": 1.10, "seed": 131
+	},
 ]
 
 var track_id: int = 0
 var reverse_mode: bool = false
+var total_length: float = 11400.0
+var finish_s: float = 11050.0
 
+# Ordered 3D centerline frames: each is a Dictionary {s, pos, fwd, up, right, half_w, deck_id, in_loop, loop_idx, loop_theta, is_ramp, is_gap, bank}
+var frames: Array[Dictionary] = []
 var boost_pads: Array[Dictionary] = []
 var boost_rings: Array[Dictionary] = []
-var diamonds: Array[Dictionary] = []
-var _diamond_time: float = 0.0
+var loop_entries: Array[Dictionary] = []
+var jump_entries: Array[Dictionary] = []
+var first_curve_frame: int = 20
+
 var _content_root: Node3D
+var _ring_time: float = 0.0
 
 func _ready() -> void:
 	build_track(0, false)
 
-func get_track_name() -> String:
-	var base: String = TRACK_NAMES[clampi(track_id, 0, TRACK_NAMES.size() - 1)]
-	return base + (" (REV)" if reverse_mode else "")
+func get_track_count() -> int:
+	return TRACK_CATALOG.size()
+
+func get_track_name(id: int = -1) -> String:
+	var tid := track_id if id < 0 else clampi(id, 0, TRACK_CATALOG.size() - 1)
+	var base: String = str(TRACK_CATALOG[tid]["name"])
+	if id < 0 and reverse_mode:
+		return base + " (REV)"
+	return base
+
+func get_track_subtitle(id: int = -1) -> String:
+	var tid := track_id if id < 0 else clampi(id, 0, TRACK_CATALOG.size() - 1)
+	return str(TRACK_CATALOG[tid]["subtitle"])
+
+func get_diamond_count() -> int:
+	return 0
 
 func build_track(p_track_id: int, p_reverse: bool) -> void:
-	track_id = clampi(p_track_id, 0, 2)
+	track_id = clampi(p_track_id, 0, TRACK_CATALOG.size() - 1)
 	reverse_mode = p_reverse
 
 	if _content_root != null and is_instance_valid(_content_root):
 		remove_child(_content_root)
 		_content_root.queue_free()
 
+	frames.clear()
 	boost_pads.clear()
 	boost_rings.clear()
-	diamonds.clear()
-	_diamond_time = 0.0
+	loop_entries.clear()
+	jump_entries.clear()
+	_ring_time = 0.0
 
 	_content_root = Node3D.new()
 	add_child(_content_root)
 
-	_build_environment()
-	_build_all_decks()
-	if track_id == 1:
-		_build_drivable_loops()
-		_build_split_bridges()
-	elif track_id == 2:
-		_build_canyon_tunnels()
+	var cfg: Dictionary = TRACK_CATALOG[track_id]
+	_generate_centerline_frames(cfg)
+	_build_environment(cfg)
+	_build_road_and_collision(cfg)
+	_build_split_decks(cfg)
+	_build_arches_and_decor(cfg)
 	_build_boost_pads()
-	_build_guardrail_posts()
 	_build_boost_rings()
-	_build_banked_ramps()
-	_build_diamonds()
-	_build_finish_portal()
-	_build_clouds_and_mountains()
+	_build_start_and_finish_gates(cfg)
+	_build_clouds_and_mountains(cfg)
 
 func _process(dt: float) -> void:
-	_diamond_time += dt
-	for i in range(diamonds.size()):
-		var d := diamonds[i]
-		if d["collected"]:
-			continue
-		var mi: MeshInstance3D = d["mesh"]
-		if is_instance_valid(mi):
-			mi.rotation.y = _diamond_time * 2.4 + float(i) * 0.45
-			mi.position.y = float(d["base_y"]) + sin(_diamond_time * 3.0 + float(i) * 0.6) * 0.25
+	_ring_time += dt
+	for i in range(boost_rings.size()):
+		var r := boost_rings[i]
+		var n: Node3D = r["mesh"]
+		if is_instance_valid(n) and n.visible:
+			n.rotate_object_local(Vector3.FORWARD, dt * 1.4)
 
 func reset_collectibles() -> void:
-	for d in diamonds:
-		d["collected"] = false
-		var mi: MeshInstance3D = d["mesh"]
-		if is_instance_valid(mi):
-			mi.visible = true
-	for ring in boost_rings:
-		ring["collected"] = false
-		var rm: Node3D = ring["mesh"]
-		if is_instance_valid(rm):
-			rm.visible = true
+	for r in boost_rings:
+		r["collected"] = false
+		var n: Node3D = r["mesh"]
+		if is_instance_valid(n):
+			n.visible = true
 
-func get_loop_at_s(s: float) -> Dictionary:
-	if track_id != 1:
-		return {"in_loop": false}
-	for i in range(LOOPS.size()):
-		var lp: Dictionary = LOOPS[i]
-		var s0: float = float(lp["s_start"])
-		var alen: float = float(lp["arc_len"])
-		if s >= s0 and s <= s0 + alen:
-			return {"in_loop": true, "idx": i, "loop": lp}
-	return {"in_loop": false}
+func _generate_centerline_frames(cfg: Dictionary) -> void:
+	# 6 elevated decks separated by 5 sky-drop mega-jumps, total finish_s ~ 11050m (~118-122s at high speed)
+	var pos := Vector3(0.0, 220.0, 0.0)
+	var yaw := 0.0 # 0 -> facing -Z
+	var s := 0.0
+	var curve_scale: float = float(cfg["curve_scale"])
+	var rev_sign: float = -1.0 if reverse_mode else 1.0
+	var seed_v: int = int(cfg["seed"])
+	var loop_decks: Array = cfg["loops"]
+	var loop_idx_counter := 0
 
-func get_loop_z_offset(s: float) -> float:
-	if track_id != 1:
-		return 0.0
-	var off := 0.0
-	for lp in LOOPS:
-		var s0: float = float(lp["s_start"])
-		var alen: float = float(lp["arc_len"])
-		if s >= s0 + alen:
-			off += alen
-		elif s > s0:
-			off += (s - s0)
-	return off
+	# Deck order flips in reverse mode while descending smoothly so every ramp/loop is 100% physically drivable
+	var deck_order := [0, 1, 2, 3, 4, 5]
+	if reverse_mode:
+		deck_order = [5, 4, 3, 2, 1, 0]
 
-func get_track_z(s: float) -> float:
-	return -(s - get_loop_z_offset(s))
+	first_curve_frame = -1
 
-func _base_curve_x(s: float) -> float:
-	var u := (TRACK_LENGTH - s) if reverse_mode else s
-	var flip := -1.0 if reverse_mode else 1.0
-	if track_id == 1:
-		# Flatten curvature near loop zones so entry & exit align strictly along -Z
-		var raw := flip * (sin(u * 0.0022 + 0.4) * 62.0 + cos(u * 0.0048) * 22.0)
-		for lp in LOOPS:
-			var s0: float = float(lp["s_start"])
-			var s1: float = s0 + float(lp["arc_len"])
-			if s >= s0 - 90.0 and s <= s1 + 90.0:
-				var d := 0.0
-				if s < s0:
-					d = (s0 - s) / 90.0
-				elif s > s1:
-					d = (s - s1) / 90.0
-				var blend := d * d * (3.0 - 2.0 * d)
-				raw *= blend
-		return raw
-	elif track_id == 2:
-		return flip * (sin(u * 0.0031) * 64.0 + sin(u * 0.0068 + 0.8) * 30.0)
-	return flip * (sin(u * 0.0020) * 58.0 + sin(u * 0.0046 + 1.1) * 24.0)
+	for slot in range(6):
+		var logical_deck: int = deck_order[slot]
+		var has_loop: bool = loop_decks.has(logical_deck)
+		var is_last_deck: bool = (slot == 5)
+		var deck_len: float = 2020.0 if is_last_deck else 1720.0
+		var step := 6.0
+		var steps := int(deck_len / step)
+		var base_y := pos.y
+		var loop_inserted := false
+		var loop_step_trigger := int(steps * 0.42)
 
-func get_center_x(s: float) -> float:
-	var x := _base_curve_x(s)
-	if track_id == 1:
-		var flip := -1.0 if reverse_mode else 1.0
-		for lp in LOOPS:
-			var s0: float = float(lp["s_start"])
-			var alen: float = float(lp["arc_len"])
-			var hx: float = float(lp["helix_x"]) * flip
-			if s >= s0 + alen:
-				x += hx
-			elif s > s0:
-				var t := clampf((s - s0) / alen, 0.0, 1.0)
-				x += hx * (t * t * (3.0 - 2.0 * t))
-	return x
+		# Deterministic distinct curve pattern per track & deck
+		var c1_sign := (1.0 if ((seed_v + logical_deck * 7) % 2 == 0) else -1.0) * rev_sign
+		var c2_sign := -c1_sign
+		var c1_amp := (0.0046 + float((seed_v + logical_deck * 3) % 5) * 0.00055) * curve_scale
+		var c2_amp := (0.0052 + float((seed_v + logical_deck * 5) % 4) * 0.00060) * curve_scale
 
-func get_center_dx_ds(s: float) -> float:
-	var eps := 0.5
-	return (get_center_x(s + eps) - get_center_x(s - eps)) / (2.0 * eps)
+		for i in range(steps):
+			var frac := float(i) / float(steps)
+			var cur_s := s
+			# Smooth sweeping banked curves (keep start grid straight for first 120m, keep loop entry/exit straight, keep ramp straight)
+			var curv := 0.0
+			var in_start_straight := (slot == 0 and i < 18)
+			var near_loop := has_loop and absi(i - loop_step_trigger) < 14
+			var near_ramp := (not is_last_deck) and (i > steps - 14)
+			var near_landing := (slot > 0 and i < 14)
+			if not in_start_straight and not near_loop and not near_ramp and not near_landing:
+				if frac < 0.38:
+					var w := sin(clampf((frac - 0.08) / 0.30, 0.0, 1.0) * PI)
+					curv = c1_sign * c1_amp * w
+					if first_curve_frame < 0 and slot == 0 and absf(curv) > 0.0022:
+						first_curve_frame = frames.size()
+				elif frac > 0.54 and frac < 0.88:
+					var w2 := sin(clampf((frac - 0.54) / 0.34, 0.0, 1.0) * PI)
+					curv = c2_sign * c2_amp * w2
 
-func sample_loop(s: float, lateral: float) -> Dictionary:
-	var info := get_loop_at_s(s)
-	if not bool(info["in_loop"]):
-		return {"in_loop": false}
-	var lp: Dictionary = info["loop"]
-	var deck: Dictionary = DECKS[int(lp["deck_id"])]
-	var s0: float = float(lp["s_start"])
-	var alen: float = float(lp["arc_len"])
-	var R: float = float(lp["radius"])
-	var flip := -1.0 if reverse_mode else 1.0
-	var hx: float = float(lp["helix_x"]) * flip
-	var base_y: float = float(deck["y"])
+			yaw += curv * step
+			var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw)).normalized()
+			var right_flat := Vector3(cos(yaw), 0.0, -sin(yaw)).normalized()
 
-	var frac := clampf((s - s0) / alen, 0.0, 1.0)
-	var theta := frac * TAU
+			# Landing apron smooth flatten + launch ramp upward curve
+			var y_off := 0.0
+			var pitch := 0.0
+			var is_ramp := false
+			var hw := ROAD_HALF_WIDTH
+			if slot > 0 and i < 14:
+				var lf := float(i) / 14.0
+				hw = lerpf(14.5, ROAD_HALF_WIDTH, lf)
+				y_off = (1.0 - lf) * (1.0 - lf) * 2.2
+			if (not is_last_deck) and i >= steps - 10:
+				is_ramp = true
+				var rf := float(i - (steps - 10)) / 9.0
+				y_off = 9.2 * rf * rf
+				pitch = atan2(9.2 * 2.0 * rf, 9.0 * step)
+				if i == steps - 10:
+					jump_entries.append({"frame_idx": frames.size(), "s": cur_s, "deck_id": slot})
 
-	var x0 := get_center_x(s0)
-	var z0 := get_track_z(s0)
-	var smooth := frac * frac * (3.0 - 2.0 * frac)
-	var d_smooth := 6.0 * frac * (1.0 - frac) / alen
+			var bank := clampf(-curv * 34.0, -0.22, 0.22)
+			var fwd_3d := (fwd * cos(pitch) + Vector3.UP * sin(pitch)).normalized()
+			var up_base := right_flat.cross(fwd_3d).normalized()
+			var up_banked := (up_base * cos(bank) + right_flat * sin(bank)).normalized()
+			var right_3d := fwd_3d.cross(up_banked).normalized()
 
-	var cx := x0 + hx * smooth
-	var cy := base_y + R * (1.0 - cos(theta))
-	var cz := z0 - R * sin(theta)
+			frames.append({
+				"s": cur_s,
+				"pos": Vector3(pos.x, base_y + y_off, pos.z),
+				"fwd": fwd_3d,
+				"up": up_banked,
+				"right": right_3d,
+				"half_w": hw,
+				"deck_id": slot,
+				"in_loop": false,
+				"loop_idx": -1,
+				"loop_theta": 0.0,
+				"is_ramp": is_ramp,
+				"is_gap": false,
+				"bank": bank,
+				"curv": curv,
+			})
 
-	var dtheta_ds := TAU / alen
-	var fwd := Vector3(hx * d_smooth, R * sin(theta) * dtheta_ds, -R * cos(theta) * dtheta_ds).normalized()
-	var up := Vector3(0.0, cos(theta), sin(theta)).normalized()
-	var right := fwd.cross(up).normalized()
-	# Re-orthogonalize up to ensure exact orthonormal Basis
-	up = right.cross(fwd).normalized()
+			pos += fwd * step
+			s += step
 
-	var center_pos := Vector3(cx, cy, cz)
-	var pos := center_pos + right * lateral
-	var loop_center := Vector3(cx, base_y + R, z0)
+			# Insert continuous helical 360-degree Hot Wheels vertical loop!
+			if has_loop and not loop_inserted and i == loop_step_trigger:
+				loop_inserted = true
+				var R := 25.0
+				var helix_sign := (1.0 if (loop_idx_counter % 2 == 0) else -1.0) * rev_sign
+				var H := 25.5 * helix_sign
+				var l_origin := Vector3(pos.x, base_y, pos.z)
+				var l_fwd := fwd
+				var l_up := Vector3.UP
+				var l_right := l_fwd.cross(l_up).normalized()
+				var l_slices := 72
+				var entry_fi := maxi(0, frames.size() - 10)
+				loop_entries.append({"frame_idx": entry_fi, "loop_start_frame": frames.size(), "s": s, "deck_id": slot, "loop_idx": loop_idx_counter})
+
+				var prev_p := l_origin
+				for li in range(1, l_slices + 1):
+					var th := TAU * (float(li) / float(l_slices))
+					var u := float(li) / float(l_slices)
+					var fwd_off := R * sin(th)
+					var up_off := R * (1.0 - cos(th))
+					var lat_off := H * (u - sin(th) / TAU)
+					var lp := l_origin + l_fwd * fwd_off + l_up * up_off + l_right * lat_off
+					var ds := lp.distance_to(prev_p)
+					s += ds
+					prev_p = lp
+
+					var d_fwd := R * cos(th)
+					var d_up := R * sin(th)
+					var d_lat := (H / TAU) * (1.0 - cos(th))
+					var T := (l_fwd * d_fwd + l_up * d_up + l_right * d_lat).normalized()
+					var N_raw := -l_fwd * sin(th) + l_up * cos(th)
+					var N := (N_raw - T * N_raw.dot(T)).normalized()
+					var Rv := T.cross(N).normalized()
+
+					frames.append({
+						"s": s,
+						"pos": lp,
+						"fwd": T,
+						"up": N,
+						"right": Rv,
+						"half_w": LOOP_HALF_WIDTH,
+						"deck_id": slot,
+						"in_loop": true,
+						"loop_idx": loop_idx_counter,
+						"loop_theta": th,
+						"is_ramp": false,
+						"is_gap": false,
+						"bank": 0.0,
+						"curv": 0.0,
+					})
+				# Continue straight from loop exit!
+				pos = l_origin + l_right * H + l_fwd * step
+				loop_idx_counter += 1
+
+		# Sky-drop open-air gap to next lower deck!
+		if not is_last_deck:
+			var gap_len := 92.0
+			var gap_steps := 10
+			var fwd_g := Vector3(-sin(yaw), 0.0, -cos(yaw)).normalized()
+			var right_g := Vector3(cos(yaw), 0.0, -sin(yaw)).normalized()
+			var start_p := Vector3(pos.x, base_y + 9.2, pos.z)
+			var end_y := base_y - 24.0
+			for gi in range(1, gap_steps + 1):
+				var gf := float(gi) / float(gap_steps)
+				var gp := start_p + fwd_g * (gap_len * gf)
+				gp.y = lerpf(start_p.y, end_y + 2.2, gf) + sin(gf * PI) * 8.5
+				s += gap_len / float(gap_steps)
+				frames.append({
+					"s": s,
+					"pos": gp,
+					"fwd": fwd_g,
+					"up": Vector3.UP,
+					"right": right_g,
+					"half_w": 13.5,
+					"deck_id": slot,
+					"in_loop": false,
+					"loop_idx": -1,
+					"loop_theta": 0.0,
+					"is_ramp": false,
+					"is_gap": true,
+					"bank": 0.0,
+					"curv": 0.0,
+				})
+			pos = Vector3(start_p.x, end_y, start_p.z) + fwd_g * gap_len
+
+	total_length = frames[frames.size() - 1]["s"] if frames.size() > 0 else 11400.0
+	finish_s = total_length - 360.0
+
+func get_frame_at_s(target_s: float) -> Dictionary:
+	if frames.is_empty():
+		return {"pos": Vector3.ZERO, "fwd": Vector3.FORWARD, "up": Vector3.UP, "right": Vector3.RIGHT, "s": 0.0, "half_w": ROAD_HALF_WIDTH, "in_loop": false, "is_gap": false, "deck_id": 0}
+	var lo := 0
+	var hi := frames.size() - 1
+	if target_s <= float(frames[0]["s"]):
+		return frames[0]
+	if target_s >= float(frames[hi]["s"]):
+		return frames[hi]
+	while lo + 1 < hi:
+		var mid := (lo + hi) >> 1
+		if float(frames[mid]["s"]) <= target_s:
+			lo = mid
+		else:
+			hi = mid
+	return frames[lo]
+
+func project_progress(world_pos: Vector3, hint_idx: int) -> Dictionary:
+	var n := frames.size()
+	if n == 0:
+		return {"frame_idx": 0, "s": 0.0, "lateral": 0.0, "pos": Vector3.ZERO, "fwd": Vector3.FORWARD, "up": Vector3.UP, "right": Vector3.RIGHT, "in_loop": false, "is_gap": false, "half_w": ROAD_HALF_WIDTH, "deck_id": 0}
+
+	var best_i := clampi(hint_idx, 0, n - 1)
+	var best_d2 := 1e18
+	var lo := maxi(0, best_i - 18)
+	var hi := mini(n - 1, best_i + 65)
+	for i in range(lo, hi + 1):
+		var d2 := world_pos.distance_squared_to(frames[i]["pos"])
+		if d2 < best_d2:
+			best_d2 = d2
+			best_i = i
+
+	# Expand search if car jumped/drifted far from local window
+	if best_d2 > 2600.0:
+		for i in range(0, n, 4):
+			var d2 := world_pos.distance_squared_to(frames[i]["pos"])
+			if d2 < best_d2:
+				best_d2 = d2
+				best_i = i
+		var r_lo := maxi(0, best_i - 6)
+		var r_hi := mini(n - 1, best_i + 6)
+		for i in range(r_lo, r_hi + 1):
+			var d2 := world_pos.distance_squared_to(frames[i]["pos"])
+			if d2 < best_d2:
+				best_d2 = d2
+				best_i = i
+
+	var fr: Dictionary = frames[best_i]
+	var rel: Vector3 = world_pos - fr["pos"]
+	var fwd: Vector3 = fr["fwd"]
+	var right: Vector3 = fr["right"]
+	var fwd_proj := rel.dot(fwd)
+	var lat := rel.dot(right)
 	return {
-		"in_loop": true,
-		"deck_id": int(lp["deck_id"]),
-		"theta": theta,
-		"frac": frac,
-		"pos": pos,
-		"center_pos": center_pos,
-		"loop_center": loop_center,
-		"radius": R,
-		"forward": fwd,
-		"up": up,
+		"frame_idx": best_i,
+		"s": float(fr["s"]) + fwd_proj,
+		"lateral": lat,
+		"pos": fr["pos"],
+		"fwd": fwd,
+		"up": fr["up"],
 		"right": right,
-		"basis": Basis(right, up, -fwd),
+		"in_loop": bool(fr["in_loop"]),
+		"loop_idx": int(fr["loop_idx"]),
+		"loop_theta": float(fr["loop_theta"]),
+		"is_gap": bool(fr["is_gap"]),
+		"is_ramp": bool(fr["is_ramp"]),
+		"half_w": float(fr["half_w"]),
+		"deck_id": int(fr["deck_id"]),
 	}
 
-func get_deck_y(deck: Dictionary, s: float) -> float:
-	var base_y: float = float(deck["y"])
-	var rs: float = float(deck["ramp_start"])
-	var se: float = float(deck["s_end"])
-	var rh: float = float(deck["ramp_h"])
-	if rh > 0.0 and s > rs:
-		var t := clampf((s - rs) / maxf(1.0, se - rs), 0.0, 1.0)
-		return base_y + rh * (t * t * (1.35 - 0.35 * t))
-	return base_y
-
-func get_deck_slope(deck: Dictionary, s: float) -> float:
-	var eps := 0.5
-	var y1 := get_deck_y(deck, minf(float(deck["s_end"]), s + eps))
-	var y0 := get_deck_y(deck, maxf(float(deck["s_start"]), s - eps))
-	return (y1 - y0) / maxf(0.1, minf(float(deck["s_end"]), s + eps) - maxf(float(deck["s_start"]), s - eps))
-
-func _sample_split_bridge(s: float, lateral: float, y_hint: float) -> Dictionary:
-	if track_id != 1:
-		return {"hit": false}
-	for b in SPLIT_BRIDGES:
-		var bs0: float = float(b["s_start"])
-		var bs1: float = float(b["s_end"])
-		var lmin: float = float(b["lat_min"])
-		var lmax: float = float(b["lat_max"])
-		if reverse_mode:
-			var tmp := -lmax
-			lmax = -lmin
-			lmin = tmp
-		if s >= bs0 and s <= bs1 and lateral >= lmin and lateral <= lmax:
-			var deck: Dictionary = DECKS[int(b["deck_id"])]
-			var base_y: float = float(deck["y"])
-			var lift: float = float(b["y_lift"])
-			var ramp_len := 72.0
-			var by := base_y + lift
-			var slope := 0.0
-			if s < bs0 + ramp_len:
-				var t := clampf((s - bs0) / ramp_len, 0.0, 1.0)
-				by = base_y + lift * (t * t * (3.0 - 2.0 * t))
-				slope = (lift / ramp_len) * (6.0 * t * (1.0 - t))
-			elif s > bs1 - ramp_len:
-				var t := clampf((bs1 - s) / ramp_len, 0.0, 1.0)
-				by = base_y + lift * (t * t * (3.0 - 2.0 * t))
-				slope = -(lift / ramp_len) * (6.0 * t * (1.0 - t))
-			if by <= y_hint + 2.4:
-				return {"hit": true, "deck_id": int(b["deck_id"]), "y": by, "slope": slope}
-	return {"hit": false}
-
-func sample_deck(s: float, y_hint: float, lateral_hint: float = 0.0) -> Dictionary:
-	var best_deck_idx := -1
-	var best_y := -99999.0
-	var best_slope := 0.0
-	var on_ramp := false
-
-	for i in range(DECKS.size()):
-		var d: Dictionary = DECKS[i]
-		if s >= float(d["s_start"]) and s <= float(d["s_end"]):
-			var dy := get_deck_y(d, s)
-			if dy <= y_hint + 3.2 and dy > best_y:
-				best_y = dy
-				best_deck_idx = i
-				best_slope = get_deck_slope(d, s)
-				on_ramp = float(d["ramp_h"]) > 0.0 and s >= float(d["ramp_start"]) - 2.0
-
-	var sb := _sample_split_bridge(s, lateral_hint, y_hint)
-	if bool(sb.get("hit", false)) and float(sb["y"]) > best_y:
-		best_y = float(sb["y"])
-		best_deck_idx = int(sb["deck_id"])
-		best_slope = float(sb["slope"])
-
-	var cx := get_center_x(s)
-	var cz := get_track_z(s)
-	var dx := get_center_dx_ds(s)
-	var fwd := Vector3(dx, best_slope if best_deck_idx != -1 else 0.0, -1.0).normalized()
-	var right := Vector3(1.0, 0.0, dx).normalized()
-	var normal := right.cross(fwd).normalized()
-	if normal.y < 0.0:
-		normal = -normal
-	return {
-		"has_deck": best_deck_idx != -1,
-		"deck_id": best_deck_idx,
-		"y": best_y,
-		"slope": best_slope,
-		"on_ramp": on_ramp,
-		"center_x": cx,
-		"pos": Vector3(cx, best_y if best_deck_idx != -1 else y_hint, cz),
-		"forward": fwd,
-		"right": right,
-		"normal": normal,
-		"yaw": atan2(-dx, 1.0),
-	}
-
-func project_world(x: float, z: float, y_hint: float, s_hint: float = -1.0) -> Dictionary:
-	var s := -z
-	if track_id == 1:
-		# Account for loop z-offset using s_hint when available
-		var z_off := get_loop_z_offset(s_hint) if s_hint >= 0.0 else 0.0
-		s = -z + z_off
-	for _i in range(6):
-		var cx := get_center_x(s)
-		var cz := get_track_z(s)
-		var dx := get_center_dx_ds(s)
-		var tx := dx
-		var tz := -1.0
-		var denom := tx * tx + tz * tz
-		s += ((x - cx) * tx + (z - cz) * tz) / maxf(0.001, denom)
-	var cx2 := get_center_x(s)
-	var cz2 := get_track_z(s)
-	var dx2 := get_center_dx_ds(s)
-	var right := Vector3(1.0, 0.0, dx2).normalized()
-	var lateral := (x - cx2) * right.x + (z - cz2) * right.z
-	var sample := sample_deck(s, y_hint, lateral)
-	sample["s"] = s
-	sample["lateral"] = lateral
-	sample["track_yaw"] = atan2(-dx2, 1.0)
-	return sample
-
-func world_pos_on_track(s: float, lateral: float, y_val: float) -> Vector3:
-	var cx := get_center_x(s)
-	var cz := get_track_z(s)
-	var dx := get_center_dx_ds(s)
-	var right := Vector3(1.0, 0.0, dx).normalized()
-	return Vector3(cx, y_val, cz) + right * lateral
-
-func _build_environment() -> void:
-	var world_env := WorldEnvironment.new()
+func _build_environment(cfg: Dictionary) -> void:
+	var we := WorldEnvironment.new()
 	var env := Environment.new()
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-
-	if track_id == 1:
-		sky_mat.sky_top_color = Color(0.04, 0.14, 0.40)
-		sky_mat.sky_horizon_color = Color(0.98, 0.50, 0.24)
-		sky_mat.ground_bottom_color = Color(0.07, 0.07, 0.22)
-		sky_mat.ground_horizon_color = Color(0.96, 0.44, 0.22)
-	elif track_id == 2:
-		sky_mat.sky_top_color = Color(0.02, 0.02, 0.14)
-		sky_mat.sky_horizon_color = Color(0.78, 0.26, 0.58)
-		sky_mat.ground_bottom_color = Color(0.05, 0.02, 0.12)
-		sky_mat.ground_horizon_color = Color(0.68, 0.24, 0.42)
-	else:
-		# Concept-video rich deep blue-violet to glowing coral-sunset horizon
-		sky_mat.sky_top_color = Color(0.04, 0.06, 0.26)
-		sky_mat.sky_horizon_color = Color(0.98, 0.38, 0.48)
-		sky_mat.ground_bottom_color = Color(0.08, 0.05, 0.20)
-		sky_mat.ground_horizon_color = Color(0.92, 0.42, 0.36)
-
-	sky_mat.sky_curve = 0.20
-	sky_mat.ground_curve = 0.18
-	sky_mat.sun_angle_max = 20.0
-	sky_mat.sun_curve = 0.12
-	sky.sky_material = sky_mat
-
 	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sky_mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = """
+shader_type sky;
+uniform vec3 sky_top : source_color = vec3(0.08, 0.06, 0.24);
+uniform vec3 sky_mid : source_color = vec3(0.46, 0.16, 0.42);
+uniform vec3 sky_hor : source_color = vec3(1.0, 0.46, 0.22);
+uniform vec3 sun_col : source_color = vec3(1.0, 0.72, 0.42);
+void sky() {
+	vec3 d = normalize(EYEDIR);
+	float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+	vec3 col = mix(sky_hor, sky_mid, smoothstep(0.45, 0.66, h));
+	col = mix(col, sky_top, smoothstep(0.62, 0.92, h));
+	float below = smoothstep(0.50, 0.30, h);
+	col = mix(col, sky_top * 0.55, below);
+	vec3 sun_dir = normalize(vec3(0.18, 0.16, -0.96));
+	float sd = max(dot(d, sun_dir), 0.0);
+	col += sun_col * pow(sd, 10.0) * 0.65;
+	col += vec3(1.0, 0.95, 0.85) * smoothstep(0.996, 0.9992, sd) * 1.4;
+	COLOR = col;
+}
+"""
+	sky_mat.shader = sh
+	sky_mat.set_shader_parameter("sky_top", cfg["sky_top"])
+	sky_mat.set_shader_parameter("sky_mid", cfg["sky_mid"])
+	sky_mat.set_shader_parameter("sky_hor", cfg["sky_hor"])
+	sky_mat.set_shader_parameter("sun_col", cfg["sun_col"])
+	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.62
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.06
-
-	env.glow_enabled = true
-	env.glow_intensity = 0.42
-	env.glow_strength = 0.72
-	env.glow_bloom = 0.10
-	env.glow_hdr_threshold = 1.12
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-
+	env.ambient_light_energy = 0.85
 	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.88, 0.48, 0.34) if track_id == 1 else (Color(0.58, 0.26, 0.56) if track_id == 2 else Color(0.82, 0.38, 0.56))
-	env.fog_light_energy = 0.92
-	env.fog_density = 0.0012
-	env.fog_depth_begin = 150.0
-	env.fog_depth_end = 1120.0
-	env.fog_sky_affect = 0.32
-
-	world_env.environment = env
-	_content_root.add_child(world_env)
+	env.fog_light_color = cfg["fog_col"]
+	env.fog_density = 0.00055
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_bloom = 0.22
+	we.environment = env
+	_content_root.add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.86, 0.70) if track_id == 1 else (Color(0.96, 0.70, 0.88) if track_id == 2 else Color(1.0, 0.80, 0.62))
-	sun.light_energy = 1.55
-	sun.rotation_degrees = Vector3(-20.0, -28.0, 0.0)
-	sun.shadow_enabled = false
+	sun.light_color = cfg["sun_col"]
+	sun.light_energy = 1.65
+	sun.rotation_degrees = Vector3(-24.0, 18.0, 0.0)
 	_content_root.add_child(sun)
 
-	var rim := DirectionalLight3D.new()
-	rim.light_color = Color(0.28, 0.82, 1.0)
-	rim.light_energy = 0.60
-	rim.rotation_degrees = Vector3(-32.0, 145.0, 0.0)
-	_content_root.add_child(rim)
+	var fill := DirectionalLight3D.new()
+	fill.light_color = cfg["rail_l"]
+	fill.light_energy = 0.45
+	fill.rotation_degrees = Vector3(32.0, -140.0, 0.0)
+	_content_root.add_child(fill)
 
-func _make_road_materials() -> Dictionary:
-	var road_mat := StandardMaterial3D.new()
-	var tex_alb: Texture2D = load("res://assets/textures/asphalt_albedo.jpg")
-	var tex_nrm: Texture2D = load("res://assets/textures/asphalt_normal.jpg")
-	var tex_rgh: Texture2D = load("res://assets/textures/asphalt_roughness.jpg")
-	if track_id == 1:
-		# Glossy Hot Wheels vibrant orange stunt track!
-		road_mat.albedo_color = Color(0.98, 0.42, 0.06)
-		road_mat.roughness = 0.16
-		road_mat.metallic = 0.18
-		road_mat.clearcoat_enabled = true
-		road_mat.clearcoat = 0.85
-		road_mat.clearcoat_roughness = 0.10
-	elif track_id == 2:
-		# Dark glossy wet indigo-black reflective asphalt
-		road_mat.albedo_color = Color(0.11, 0.13, 0.24)
-		road_mat.roughness = 0.08
-		road_mat.metallic = 0.46
-		road_mat.clearcoat_enabled = true
-		road_mat.clearcoat = 0.96
-		road_mat.clearcoat_roughness = 0.06
-	else:
-		# Concept-target dark glossy reflective wet sunset asphalt!
-		road_mat.albedo_color = Color(0.14, 0.15, 0.24)
-		road_mat.roughness = 0.09
-		road_mat.metallic = 0.44
-		road_mat.clearcoat_enabled = true
-		road_mat.clearcoat = 0.96
-		road_mat.clearcoat_roughness = 0.06
-	if tex_alb != null:
-		road_mat.albedo_texture = tex_alb
-	if tex_nrm != null:
-		road_mat.normal_enabled = true
-		road_mat.normal_texture = tex_nrm
-		road_mat.normal_scale = 0.28
-	if tex_rgh != null and track_id == 1:
-		road_mat.roughness_texture = tex_rgh
+func _make_asphalt_material(cfg: Dictionary, is_hotwheels_orange: bool) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled;
+uniform vec3 base_col : source_color = vec3(0.055, 0.065, 0.115);
+uniform vec3 rail_l : source_color = vec3(0.06, 0.94, 1.0);
+uniform vec3 rail_r : source_color = vec3(1.0, 0.20, 0.84);
+uniform vec3 sun_col : source_color = vec3(1.0, 0.55, 0.26);
+uniform float hw_mode = 0.0;
 
-	var left_neon := StandardMaterial3D.new()
-	var right_neon := StandardMaterial3D.new()
-	var left_sheen := StandardMaterial3D.new()
-	var right_sheen := StandardMaterial3D.new()
-	var l_col: Color
-	var r_col: Color
-	if track_id == 1:
-		l_col = Color(1.0, 0.86, 0.10)
-		r_col = Color(0.06, 0.92, 1.0)
-	elif track_id == 2:
-		l_col = Color(0.08, 0.98, 0.58)
-		r_col = Color(1.0, 0.46, 0.10)
-	else:
-		l_col = Color(0.06, 0.92, 1.0)
-		r_col = Color(1.0, 0.20, 0.82)
+void fragment() {
+	float u = UV.x; // 0..1 across width
+	float v = UV.y; // longitudinal meters
+	float edge_l = smoothstep(0.08, 0.012, u);
+	float edge_r = smoothstep(0.92, 0.988, u);
 
-	left_neon.albedo_color = l_col; left_neon.emission_enabled = true; left_neon.emission = l_col; left_neon.emission_energy_multiplier = 2.6
-	right_neon.albedo_color = r_col; right_neon.emission_enabled = true; right_neon.emission = r_col; right_neon.emission_energy_multiplier = 2.6
+	// High-frequency longitudinal speed streaks + dashed lane dividers for crisp sense of speed
+	float streak1 = sin(u * 46.0) * 0.5 + 0.5;
+	float streak2 = sin(v * 0.42 + u * 18.0) * 0.5 + 0.5;
+	float wet_gloss = 0.14 + 0.18 * streak1 * streak2;
 
-	# Wet-asphalt glowing neon reflection sheen bands along inner road edges
-	left_sheen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	left_sheen.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	left_sheen.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	left_sheen.albedo_color = Color(l_col.r, l_col.g, l_col.b, 0.26)
-	left_sheen.cull_mode = BaseMaterial3D.CULL_DISABLED
+	float dash = step(0.42, fract(v * 0.085));
+	float center_line = (1.0 - smoothstep(0.008, 0.018, abs(u - 0.5))) * dash;
+	float lane_l = (1.0 - smoothstep(0.006, 0.013, abs(u - 0.27))) * dash * 0.72;
+	float lane_r = (1.0 - smoothstep(0.006, 0.013, abs(u - 0.73))) * dash * 0.72;
 
-	right_sheen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	right_sheen.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	right_sheen.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	right_sheen.albedo_color = Color(r_col.r, r_col.g, r_col.b, 0.26)
-	right_sheen.cull_mode = BaseMaterial3D.CULL_DISABLED
+	// Transverse chevron / expansion joints every 18m for speed rhythm
+	float joint = (1.0 - smoothstep(0.0, 0.04, abs(fract(v * 0.055) - 0.5))) * 0.22;
 
-	return {
-		"road": road_mat,
-		"left_neon": left_neon,
-		"right_neon": right_neon,
-		"left_sheen": left_sheen,
-		"right_sheen": right_sheen,
+	vec3 col = base_col * (0.85 + 0.35 * wet_gloss) + vec3(joint * 0.14);
+	vec3 hw_orange = vec3(0.96, 0.36, 0.04) * (0.88 + 0.22 * streak1);
+	col = mix(col, hw_orange, hw_mode * 0.72);
+
+	// Reflective sunset & neon sheen across glossy asphalt
+	float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.4);
+	vec3 refl = mix(rail_l, rail_r, smoothstep(0.25, 0.75, u)) * 0.28 + sun_col * 0.24;
+	col += refl * fres * (0.65 + 0.35 * wet_gloss);
+
+	vec3 emis = vec3(0.0);
+	emis += rail_l * edge_l * 2.4;
+	emis += rail_r * edge_r * 2.4;
+	emis += mix(rail_l, vec3(1.0), 0.55) * center_line * 1.45;
+	emis += vec3(0.88, 0.96, 1.0) * (lane_l + lane_r) * 1.05;
+	if (hw_mode > 0.5) {
+		float chev = step(0.55, fract(v * 0.12 - abs(u - 0.5) * 1.8));
+		emis += vec3(1.0, 0.58, 0.08) * (0.28 + 0.42 * chev);
 	}
 
-func _build_all_decks() -> void:
-	var mats := _make_road_materials()
-	var road_mat: Material = mats["road"]
-	var left_neon: Material = mats["left_neon"]
-	var right_neon: Material = mats["right_neon"]
-	var left_sheen: Material = mats["left_sheen"]
-	var right_sheen: Material = mats["right_sheen"]
+	ALBEDO = col;
+	ROUGHNESS = mix(0.18, 0.30, hw_mode);
+	METALLIC = 0.25;
+	SPECULAR = 0.85;
+	EMISSION = emis;
+}
+"""
+	mat.shader = sh
+	mat.set_shader_parameter("base_col", cfg["asphalt_tint"])
+	mat.set_shader_parameter("rail_l", cfg["rail_l"])
+	mat.set_shader_parameter("rail_r", cfg["rail_r"])
+	mat.set_shader_parameter("sun_col", cfg["sun_col"])
+	mat.set_shader_parameter("hw_mode", 1.0 if is_hotwheels_orange else 0.0)
+	return mat
 
-	var underside_mat := StandardMaterial3D.new()
-	underside_mat.albedo_color = Color(0.10, 0.20, 0.42) if track_id == 1 else Color(0.08, 0.10, 0.18)
-	underside_mat.metallic = 0.68
-	underside_mat.roughness = 0.38
-	underside_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+func _build_road_and_collision(cfg: Dictionary) -> void:
+	var road_mat := _make_asphalt_material(cfg, false)
+	var loop_mat := _make_asphalt_material(cfg, true)
 
-	var rail_metal_mat := StandardMaterial3D.new()
-	rail_metal_mat.albedo_color = Color(0.14, 0.32, 0.68) if track_id == 1 else Color(0.28, 0.32, 0.44)
-	rail_metal_mat.metallic = 0.80
-	rail_metal_mat.roughness = 0.22
+	var rail_l_mat := StandardMaterial3D.new()
+	rail_l_mat.albedo_color = cfg["rail_l"]
+	rail_l_mat.emission_enabled = true
+	rail_l_mat.emission = cfg["rail_l"]
+	rail_l_mat.emission_energy_multiplier = 2.6
+	rail_l_mat.roughness = 0.25
 
-	var white_dash := StandardMaterial3D.new()
-	white_dash.albedo_color = Color(1.0, 0.96, 0.82) if track_id == 1 else Color(0.95, 0.98, 1.0)
-	white_dash.emission_enabled = true
-	white_dash.emission = white_dash.albedo_color * 0.92
-	white_dash.emission_energy_multiplier = 1.5
-	white_dash.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var rail_r_mat := StandardMaterial3D.new()
+	rail_r_mat.albedo_color = cfg["rail_r"]
+	rail_r_mat.emission_enabled = true
+	rail_r_mat.emission = cfg["rail_r"]
+	rail_r_mat.emission_energy_multiplier = 2.6
+	rail_r_mat.roughness = 0.25
 
-	var chevron_mat := StandardMaterial3D.new()
-	chevron_mat.albedo_color = Color(1.0, 0.82, 0.15)
-	chevron_mat.emission_enabled = true
-	chevron_mat.emission = Color(1.0, 0.72, 0.08)
-	chevron_mat.emission_energy_multiplier = 2.4
+	var under_mat := StandardMaterial3D.new()
+	under_mat.albedo_color = Color(0.05, 0.06, 0.11)
+	under_mat.roughness = 0.65
+	under_mat.metallic = 0.4
 
-	for deck in DECKS:
-		var s0: float = float(deck["s_start"])
-		var s1: float = float(deck["s_end"])
-		var rs: float = float(deck["ramp_start"])
-		var st_road := SurfaceTool.new()
-		var st_under := SurfaceTool.new()
-		var st_rail_l := SurfaceTool.new()
-		var st_rail_r := SurfaceTool.new()
-		var st_neon_l := SurfaceTool.new()
-		var st_neon_r := SurfaceTool.new()
-		var st_sheen_l := SurfaceTool.new()
-		var st_sheen_r := SurfaceTool.new()
-		var st_dash := SurfaceTool.new()
+	var st_road := SurfaceTool.new()
+	st_road.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_loop := SurfaceTool.new()
+	st_loop.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_rl := SurfaceTool.new()
+	st_rl.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_rr := SurfaceTool.new()
+	st_rr.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_under := SurfaceTool.new()
+	st_under.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-		st_road.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_under.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_rail_l.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_rail_r.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_neon_l.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_neon_r.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_sheen_l.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_sheen_r.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_dash.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var road_col_tris := PackedVector3Array()
+	var wall_col_tris := PackedVector3Array()
 
-		var steps := int(ceil((s1 - s0) / STEP_S))
-		for i in range(steps):
-			var sa := s0 + float(i) * STEP_S
-			var sb := minf(s1, sa + STEP_S)
-			var mid_s := (sa + sb) * 0.5
-			if bool(get_loop_at_s(mid_s)["in_loop"]):
-				continue
-			var ya := get_deck_y(deck, sa)
-			var yb := get_deck_y(deck, sb)
+	var n := frames.size()
+	for i in range(n - 1):
+		var f0: Dictionary = frames[i]
+		var f1: Dictionary = frames[i + 1]
+		if bool(f0["is_gap"]) or bool(f1["is_gap"]):
+			continue
 
-			var l0 := world_pos_on_track(sa, -ROAD_HALF_WIDTH, ya)
-			var r0 := world_pos_on_track(sa, ROAD_HALF_WIDTH, ya)
-			var l1 := world_pos_on_track(sb, -ROAD_HALF_WIDTH, yb)
-			var r1 := world_pos_on_track(sb, ROAD_HALF_WIDTH, yb)
+		var p0: Vector3 = f0["pos"]
+		var p1: Vector3 = f1["pos"]
+		var r0: Vector3 = f0["right"]
+		var r1: Vector3 = f1["right"]
+		var u0: Vector3 = f0["up"]
+		var u1: Vector3 = f1["up"]
+		var hw0: float = float(f0["half_w"])
+		var hw1: float = float(f1["half_w"])
+		var s0: float = float(f0["s"])
+		var s1: float = float(f1["s"])
+		var in_lp: bool = bool(f0["in_loop"]) or bool(f1["in_loop"])
 
-			var va := sa * 0.14
-			var vb := sb * 0.14
-			_add_quad_uv(st_road, l0, r0, r1, l1, Vector2(0, va), Vector2(2.5, va), Vector2(2.5, vb), Vector2(0, vb))
+		var l0 := p0 - r0 * hw0
+		var ri0 := p0 + r0 * hw0
+		var l1 := p1 - r1 * hw1
+		var ri1 := p1 + r1 * hw1
 
-			# Reflective neon edge sheen bands on the glossy wet asphalt
-			var sl0 := world_pos_on_track(sa, -10.4, ya + 0.03)
-			var sl1 := world_pos_on_track(sa, -7.8, ya + 0.03)
-			var sl2 := world_pos_on_track(sb, -7.8, yb + 0.03)
-			var sl3 := world_pos_on_track(sb, -10.4, yb + 0.03)
-			_add_quad(st_sheen_l, sl0, sl1, sl2, sl3)
+		# Road deck top surface (visual + Jolt collision)
+		var st := st_loop if in_lp else st_road
+		_add_quad(st, l0, ri0, ri1, l1, u0, u1, Vector2(0.0, s0), Vector2(1.0, s0), Vector2(1.0, s1), Vector2(0.0, s1))
+		_add_col_quad(road_col_tris, l0, ri0, ri1, l1)
 
-			var sr0 := world_pos_on_track(sa, 7.8, ya + 0.03)
-			var sr1 := world_pos_on_track(sa, 10.4, ya + 0.03)
-			var sr2 := world_pos_on_track(sb, 10.4, yb + 0.03)
-			var sr3 := world_pos_on_track(sb, 7.8, yb + 0.03)
-			_add_quad(st_sheen_r, sr0, sr1, sr2, sr3)
+		# Solid dark underside girder skirt
+		var bl0 := l0 - u0 * 1.4
+		var br0 := ri0 - u0 * 1.4
+		var bl1 := l1 - u1 * 1.4
+		var br1 := ri1 - u1 * 1.4
+		_add_quad(st_under, br0, bl0, bl1, br1, -u0, -u1, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN)
+		_add_quad(st_under, bl0, l0, l1, bl1, -r0, -r1, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN)
+		_add_quad(st_under, ri0, br0, br1, ri1, r0, r1, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN)
 
-			var drop := Vector3(0, -2.4, 0)
-			_add_quad(st_under, r0 + drop, l0 + drop, l1 + drop, r1 + drop)
-			_add_quad(st_under, l0 + drop, l0, l1, l1 + drop)
-			_add_quad(st_under, r0, r0 + drop, r1 + drop, r1)
+		# Glowing double-beam neon guardrails (visual)
+		for beam_h_v in [0.48, 1.12]:
+			var beam_h: float = float(beam_h_v)
+			var bh := 0.22
+			var lb0 := l0 + u0 * beam_h
+			var lt0 := l0 + u0 * (beam_h + bh)
+			var lb1 := l1 + u1 * beam_h
+			var lt1 := l1 + u1 * (beam_h + bh)
+			_add_quad(st_rl, lb0, lt0, lt1, lb1, r0, r1, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN)
 
-			var beam_lo := Vector3(0, 0.62, 0)
-			var beam_hi := Vector3(0, 1.16, 0)
-			var rl_in0 := world_pos_on_track(sa, -10.55, ya)
-			var rl_in1 := world_pos_on_track(sb, -10.55, yb)
-			var rl_out0 := world_pos_on_track(sa, -11.25, ya)
-			var rl_out1 := world_pos_on_track(sb, -11.25, yb)
-			_add_quad(st_rail_l, rl_in0 + beam_lo, rl_in0 + beam_hi, rl_in1 + beam_hi, rl_in1 + beam_lo)
-			_add_quad(st_rail_l, rl_out0 + beam_hi, rl_out0 + beam_lo, rl_out1 + beam_lo, rl_out1 + beam_hi)
-			_add_quad(st_rail_l, rl_in0 + beam_hi, rl_out0 + beam_hi, rl_out1 + beam_hi, rl_in1 + beam_hi)
-			_add_quad(st_rail_l, rl_out0 + beam_lo, rl_in0 + beam_lo, rl_in1 + beam_lo, rl_out1 + beam_lo)
+			var rb0 := ri0 + u0 * beam_h
+			var rt0 := ri0 + u0 * (beam_h + bh)
+			var rb1 := ri1 + u1 * beam_h
+			var rt1 := ri1 + u1 * (beam_h + bh)
+			_add_quad(st_rr, rt0, rb0, rb1, rt1, -r0, -r1, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN)
 
-			var rr_in0 := world_pos_on_track(sa, 10.55, ya)
-			var rr_in1 := world_pos_on_track(sb, 10.55, yb)
-			var rr_out0 := world_pos_on_track(sa, 11.25, ya)
-			var rr_out1 := world_pos_on_track(sb, 11.25, yb)
-			_add_quad(st_rail_r, rr_in0 + beam_hi, rr_in0 + beam_lo, rr_in1 + beam_lo, rr_in1 + beam_hi)
-			_add_quad(st_rail_r, rr_out0 + beam_lo, rr_out0 + beam_hi, rr_out1 + beam_hi, rr_out1 + beam_lo)
-			_add_quad(st_rail_r, rr_out0 + beam_hi, rr_in0 + beam_hi, rr_in1 + beam_hi, rr_out1 + beam_hi)
-			_add_quad(st_rail_r, rr_in0 + beam_lo, rr_out0 + beam_lo, rr_out1 + beam_lo, rr_in1 + beam_lo)
+		# Smooth continuous 3D Jolt guardrail collision walls (tall & slightly canted inward so cars slide smoothly!)
+		var wl_top0 := l0 + u0 * WALL_HEIGHT + r0 * WALL_CANT
+		var wl_top1 := l1 + u1 * WALL_HEIGHT + r1 * WALL_CANT
+		_add_col_quad(wall_col_tris, l0 - u0 * 0.4, wl_top0, wl_top1, l1 - u1 * 0.4)
 
-			var nh := Vector3(0, 0.12, 0)
-			var nl_top_a := world_pos_on_track(sa, -10.50, ya + 1.16)
-			var nl_top_b := world_pos_on_track(sb, -10.50, yb + 1.16)
-			var nl_mid_a := world_pos_on_track(sa, -10.50, ya + 0.78)
-			var nl_mid_b := world_pos_on_track(sb, -10.50, yb + 0.78)
-			_add_quad(st_neon_l, nl_top_a, nl_top_a + nh, nl_top_b + nh, nl_top_b)
-			_add_quad(st_neon_l, nl_mid_a, nl_mid_a + nh, nl_mid_b + nh, nl_mid_b)
+		var wr_top0 := ri0 + u0 * WALL_HEIGHT - r0 * WALL_CANT
+		var wr_top1 := ri1 + u1 * WALL_HEIGHT - r1 * WALL_CANT
+		_add_col_quad(wall_col_tris, wr_top0, ri0 - u0 * 0.4, ri1 - u1 * 0.4, wr_top1)
 
-			var nr_top_a := world_pos_on_track(sa, 10.50, ya + 1.16)
-			var nr_top_b := world_pos_on_track(sb, 10.50, yb + 1.16)
-			var nr_mid_a := world_pos_on_track(sa, 10.50, ya + 0.78)
-			var nr_mid_b := world_pos_on_track(sb, 10.50, yb + 0.78)
-			_add_quad(st_neon_r, nr_top_a + nh, nr_top_a, nr_top_b, nr_top_b + nh)
-			_add_quad(st_neon_r, nr_mid_a + nh, nr_mid_a, nr_mid_b, nr_mid_b + nh)
+	_add_mesh_node(st_road.commit(), road_mat, "RoadMesh")
+	_add_mesh_node(st_loop.commit(), loop_mat, "LoopMesh")
+	_add_mesh_node(st_rl.commit(), rail_l_mat, "RailLeftMesh")
+	_add_mesh_node(st_rr.commit(), rail_r_mat, "RailRightMesh")
+	_add_mesh_node(st_under.commit(), under_mat, "UndersideMesh")
 
-			if i % 2 == 0:
-				for lane_x in [-3.6, 3.6]:
-					var dl0 := world_pos_on_track(sa, lane_x - 0.14, ya + 0.04)
-					var dr0 := world_pos_on_track(sa, lane_x + 0.14, ya + 0.04)
-					var dl1 := world_pos_on_track(sb, lane_x - 0.14, yb + 0.04)
-					var dr1 := world_pos_on_track(sb, lane_x + 0.14, yb + 0.04)
-					_add_quad(st_dash, dl0, dl1, dr1, dr0)
+	# Jolt 3D StaticBody3D for road surfaces (Layer 1)
+	_add_static_trimesh(road_col_tris, "TrackRoadCollider", 0.04, 0.02, true)
+	# Jolt 3D StaticBody3D for smooth low-friction guardrails (Layer 1)
+	_add_static_trimesh(wall_col_tris, "TrackWallCollider", 0.05, 0.04, true)
 
-		_commit_mesh(st_road, road_mat)
-		_commit_mesh(st_under, underside_mat)
-		_commit_mesh(st_rail_l, rail_metal_mat)
-		_commit_mesh(st_rail_r, rail_metal_mat)
-		_commit_mesh(st_neon_l, left_neon)
-		_commit_mesh(st_neon_r, right_neon)
-		_commit_mesh(st_sheen_l, left_sheen)
-		_commit_mesh(st_sheen_r, right_sheen)
-		_commit_mesh(st_dash, white_dash)
-
-		var arch_s := maxf(55.0, s0 + 75.0)
-		var arch_limit := minf(rs - 55.0, s1 - 75.0)
-		var arch_step := 115.0 if track_id != 2 else 100.0
-		while arch_s < arch_limit:
-			if not bool(get_loop_at_s(arch_s)["in_loop"]) and not bool(get_loop_at_s(arch_s + 30.0)["in_loop"]) and not bool(get_loop_at_s(arch_s - 30.0)["in_loop"]):
-				var ay := get_deck_y(deck, arch_s)
-				_build_neon_arch(arch_s, ay, left_neon, right_neon, rail_metal_mat)
-			arch_s += arch_step
-
-		if float(deck["ramp_h"]) > 0.0:
-			var cs := rs + 8.0
-			while cs < s1 - 4.0:
-				var cy := get_deck_y(deck, cs)
-				var sl := get_deck_slope(deck, cs)
-				_build_chevron(cs, cy + 0.08, sl, chevron_mat)
-				cs += 12.0
-
-func _build_drivable_loops() -> void:
-	# Build true 3D helical orange Hot Wheels vertical loops (cars drive INSIDE & UPSIDE-DOWN!)
-	var mats := _make_road_materials()
-	var loop_road_mat: StandardMaterial3D = mats["road"].duplicate()
-	loop_road_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	loop_road_mat.emission_enabled = true
-	loop_road_mat.emission = Color(0.95, 0.36, 0.04)
-	loop_road_mat.emission_energy_multiplier = 0.28
-
-	var outer_mat := StandardMaterial3D.new()
-	outer_mat.albedo_color = Color(0.10, 0.24, 0.54)
-	outer_mat.metallic = 0.72
-	outer_mat.roughness = 0.32
-	outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var left_neon: Material = mats["left_neon"]
-	var right_neon: Material = mats["right_neon"]
-	var dash_mat := StandardMaterial3D.new()
-	dash_mat.albedo_color = Color(1.0, 0.96, 0.78)
-	dash_mat.emission_enabled = true; dash_mat.emission = Color(1.0, 0.92, 0.65); dash_mat.emission_energy_multiplier = 1.8
-	dash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	for lp in LOOPS:
-		var s0: float = float(lp["s_start"])
-		var alen: float = float(lp["arc_len"])
-		var st_road := SurfaceTool.new()
-		var st_outer := SurfaceTool.new()
-		var st_nl := SurfaceTool.new()
-		var st_nr := SurfaceTool.new()
-		var st_dash := SurfaceTool.new()
-		st_road.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_outer.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_nl.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_nr.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_dash.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-		var segs := 64
-		for i in range(segs):
-			var sa := s0 + (float(i) / float(segs)) * alen
-			var sb := s0 + (float(i + 1) / float(segs)) * alen
-			var fa := sample_loop(sa, 0.0)
-			var fb := sample_loop(sb, 0.0)
-			var ca: Vector3 = fa["center_pos"]; var ra: Vector3 = fa["right"]; var ua: Vector3 = fa["up"]
-			var cb: Vector3 = fb["center_pos"]; var rb: Vector3 = fb["right"]; var ub: Vector3 = fb["up"]
-
-			var l0 := ca - ra * ROAD_HALF_WIDTH
-			var r0 := ca + ra * ROAD_HALF_WIDTH
-			var l1 := cb - rb * ROAD_HALF_WIDTH
-			var r1 := cb + rb * ROAD_HALF_WIDTH
-			_add_quad_uv(st_road, l0, r0, r1, l1, Vector2(0, float(i) * 0.4), Vector2(2.5, float(i) * 0.4), Vector2(2.5, float(i + 1) * 0.4), Vector2(0, float(i + 1) * 0.4))
-
-			# Thick structural outer shell behind the loop track
-			var ol0 := l0 - ua * 1.4
-			var or0 := r0 - ua * 1.4
-			var ol1 := l1 - ub * 1.4
-			var or1 := r1 - ub * 1.4
-			_add_quad(st_outer, or0, ol0, ol1, or1)
-			_add_quad(st_outer, ol0, l0, l1, ol1)
-			_add_quad(st_outer, r0, or0, or1, r1)
-
-			# Raised glowing neon guardrails along both sides of the 360 loop
-			var nl0 := ca - ra * 10.6 + ua * 0.95
-			var nl1 := cb - rb * 10.6 + ub * 0.95
-			_add_quad(st_nl, nl0 - ua * 0.35, nl0, nl1, nl1 - ub * 0.35)
-
-			var nr0 := ca + ra * 10.6 + ua * 0.95
-			var nr1 := cb + rb * 10.6 + ub * 0.95
-			_add_quad(st_nr, nr0, nr0 - ua * 0.35, nr1 - ub * 0.35, nr1)
-
-			# Center speed dashes along the inner loop surface
-			if i % 2 == 0:
-				var d0 := ca - ra * 0.32 + ua * 0.06
-				var d1 := ca + ra * 0.32 + ua * 0.06
-				var d2 := cb + rb * 0.32 + ub * 0.06
-				var d3 := cb - rb * 0.32 + ub * 0.06
-				_add_quad(st_dash, d0, d1, d2, d3)
-
-		_commit_mesh(st_road, loop_road_mat)
-		_commit_mesh(st_outer, outer_mat)
-		_commit_mesh(st_nl, left_neon)
-		_commit_mesh(st_nr, right_neon)
-		_commit_mesh(st_dash, dash_mat)
-
-func _build_split_bridges() -> void:
-	var upper_mat := StandardMaterial3D.new()
-	upper_mat.albedo_color = Color(1.0, 0.56, 0.08)
-	upper_mat.emission_enabled = true
-	upper_mat.emission = Color(0.95, 0.36, 0.04)
-	upper_mat.emission_energy_multiplier = 0.45
-	upper_mat.roughness = 0.22
-
-	var edge_mat := StandardMaterial3D.new()
-	edge_mat.albedo_color = Color(1.0, 0.92, 0.15)
-	edge_mat.emission_enabled = true
-	edge_mat.emission = Color(1.0, 0.85, 0.10)
-	edge_mat.emission_energy_multiplier = 2.4
-
-	for b in SPLIT_BRIDGES:
-		var bs0: float = float(b["s_start"])
-		var bs1: float = float(b["s_end"])
-		var lmin: float = float(b["lat_min"])
-		var lmax: float = float(b["lat_max"])
-		if reverse_mode:
-			var tmp := -lmax
-			lmax = -lmin
-			lmin = tmp
-		var st := SurfaceTool.new()
-		var st_edge := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_edge.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var steps := int(ceil((bs1 - bs0) / 8.0))
-		for i in range(steps):
-			var sa := bs0 + float(i) * 8.0
-			var sb := minf(bs1, sa + 8.0)
-			var mid_lat := (lmin + lmax) * 0.5
-			var ha := _sample_split_bridge(sa, mid_lat, 999.0)
-			var hb := _sample_split_bridge(sb, mid_lat, 999.0)
-			var ya: float = float(ha.get("y", 200.0))
-			var yb: float = float(hb.get("y", 200.0))
-			var p0 := world_pos_on_track(sa, lmin, ya)
-			var p1 := world_pos_on_track(sa, lmax, ya)
-			var p2 := world_pos_on_track(sb, lmax, yb)
-			var p3 := world_pos_on_track(sb, lmin, yb)
-			_add_quad(st, p0, p1, p2, p3)
-			var h := Vector3(0, 0.35, 0)
-			_add_quad(st_edge, p0, p0 + h, p3 + h, p3)
-			_add_quad(st_edge, p1 + h, p1, p2, p2 + h)
-		_commit_mesh(st, upper_mat)
-		_commit_mesh(st_edge, edge_mat)
-
-func _build_canyon_tunnels() -> void:
-	var rib_a := StandardMaterial3D.new()
-	rib_a.albedo_color = Color(0.10, 0.98, 0.62)
-	rib_a.emission_enabled = true; rib_a.emission = Color(0.05, 0.95, 0.55); rib_a.emission_energy_multiplier = 2.6
-	var rib_b := StandardMaterial3D.new()
-	rib_b.albedo_color = Color(1.0, 0.52, 0.12)
-	rib_b.emission_enabled = true; rib_b.emission = Color(1.0, 0.44, 0.08); rib_b.emission_energy_multiplier = 2.6
-	var metal := StandardMaterial3D.new()
-	metal.albedo_color = Color(0.18, 0.18, 0.28)
-	metal.metallic = 0.8
-
-	var ranges := [[240.0, 620.0], [2500.0, 2940.0], [9000.0, 9450.0]]
-	for rg in ranges:
-		var s_cur: float = float(rg[0])
-		while s_cur < float(rg[1]):
-			var sample := sample_deck(s_cur, 280.0)
-			if bool(sample["has_deck"]):
-				_build_neon_arch(s_cur, float(sample["y"]), rib_a, rib_b, metal)
-			s_cur += 28.0
-
-func _build_neon_arch(s: float, y: float, outer_neon: Material, inner_neon: Material, metal_mat: Material) -> void:
-	# Concept-target double-ring glowing portal arch (outer cyan + inner magenta/amber!)
-	var root := Node3D.new()
-	var cx := get_center_x(s)
-	var cz := get_track_z(s)
-	var dx := get_center_dx_ds(s)
-	root.position = Vector3(cx, y, cz)
-	root.rotation.y = atan2(-dx, 1.0)
-
-	var arch_h := 15.0
-	var arch_x := ROAD_HALF_WIDTH + 0.5
-	for side in [-1.0, 1.0]:
-		var post := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(0.55, arch_h, 0.65)
-		post.mesh = pm
-		post.material_override = metal_mat
-		post.position = Vector3(side * arch_x, arch_h * 0.5, 0)
-		root.add_child(post)
-
-		var outer_glow := MeshInstance3D.new()
-		var ogm := BoxMesh.new()
-		ogm.size = Vector3(0.24, arch_h, 0.28)
-		outer_glow.mesh = ogm
-		outer_glow.material_override = outer_neon
-		outer_glow.position = Vector3(side * (arch_x - 0.36), arch_h * 0.5, 0)
-		root.add_child(outer_glow)
-
-		var inner_glow := MeshInstance3D.new()
-		var igm := BoxMesh.new()
-		igm.size = Vector3(0.20, arch_h - 1.2, 0.24)
-		inner_glow.mesh = igm
-		inner_glow.material_override = inner_neon
-		inner_glow.position = Vector3(side * (arch_x - 0.82), (arch_h - 1.2) * 0.5, 0)
-		root.add_child(inner_glow)
-
-	var top_bar := MeshInstance3D.new()
-	var tbm := BoxMesh.new()
-	tbm.size = Vector3(arch_x * 2.0 + 0.6, 0.55, 0.65)
-	top_bar.mesh = tbm
-	top_bar.material_override = metal_mat
-	top_bar.position = Vector3(0, arch_h, 0)
-	root.add_child(top_bar)
-
-	var top_outer := MeshInstance3D.new()
-	var tom := BoxMesh.new()
-	tom.size = Vector3(arch_x * 2.0 - 0.2, 0.28, 0.30)
-	top_outer.mesh = tom
-	top_outer.material_override = outer_neon
-	top_outer.position = Vector3(0, arch_h - 0.34, 0)
-	root.add_child(top_outer)
-
-	var top_inner := MeshInstance3D.new()
-	var tim := BoxMesh.new()
-	tim.size = Vector3(arch_x * 2.0 - 1.4, 0.24, 0.26)
-	top_inner.mesh = tim
-	top_inner.material_override = inner_neon
-	top_inner.position = Vector3(0, arch_h - 0.92, 0)
-	root.add_child(top_inner)
-
-	_content_root.add_child(root)
-
-func _build_chevron(s: float, y: float, slope: float, mat: Material) -> void:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(7.5, 0.08, 1.4)
-	mi.mesh = bm
-	mi.material_override = mat
-	mi.position = Vector3(get_center_x(s), y, get_track_z(s))
-	mi.rotation = Vector3(atan(slope), atan2(-get_center_dx_ds(s), 1.0), 0.0)
-	_content_root.add_child(mi)
-
-func _build_boost_pads() -> void:
-	var pad_mat := StandardMaterial3D.new()
-	pad_mat.albedo_color = Color(0.08, 0.94, 1.0)
-	pad_mat.emission_enabled = true
-	pad_mat.emission = Color(0.0, 0.88, 1.0)
-	pad_mat.emission_energy_multiplier = 2.8
-
-	for deck in DECKS:
-		var s0: float = float(deck["s_start"])
-		var s1: float = float(deck["s_end"])
-		var rs: float = float(deck["ramp_start"])
-		var pad_s := maxf(180.0, s0 + 240.0)
-		var limit := minf(rs - 80.0, minf(s1 - 120.0, TRACK_LENGTH - 180.0))
-		var idx := 0
-		while pad_s < limit:
-			if not bool(get_loop_at_s(pad_s)["in_loop"]):
-				var lat: float = [-4.4, 0.0, 4.4][idx % 3]
-				if reverse_mode:
-					lat = -lat
-				var py := get_deck_y(deck, pad_s)
-				var pos := world_pos_on_track(pad_s, lat, py + 0.09)
-				var mi := MeshInstance3D.new()
-				var bm := BoxMesh.new()
-				bm.size = Vector3(3.4, 0.12, 8.2)
-				mi.mesh = bm
-				mi.material_override = pad_mat
-				mi.position = pos
-				mi.rotation.y = atan2(-get_center_dx_ds(pad_s), 1.0)
-				_content_root.add_child(mi)
-				boost_pads.append({"s": pad_s, "lat": lat, "y": py, "pos": pos, "deck_id": int(deck["id"])})
-			pad_s += 380.0
-			idx += 1
-
-func _build_diamonds() -> void:
-	var dia_mesh := _create_faceted_diamond_mesh()
-	var dia_mat := StandardMaterial3D.new()
-	dia_mat.albedo_color = Color(0.32, 0.96, 1.0)
-	dia_mat.emission_enabled = true
-	dia_mat.emission = Color(0.10, 0.86, 1.0)
-	dia_mat.emission_energy_multiplier = 2.3
-	dia_mat.metallic = 0.2
-	dia_mat.roughness = 0.08
-
-	for deck in DECKS:
-		var s0: float = float(deck["s_start"])
-		var s1: float = float(deck["s_end"])
-		var rs: float = float(deck["ramp_start"])
-		var ds := maxf(120.0, s0 + 180.0)
-		var limit := minf(rs - 40.0, minf(s1 - 120.0, TRACK_LENGTH - 90.0))
-		var line_idx := 0
-		while ds < limit:
-			var lat: float = [-4.8, 0.0, 4.8][line_idx % 3]
-			if reverse_mode:
-				lat = -lat
-			for k in range(3):
-				var ks := ds + float(k) * 18.0
-				if ks >= limit:
-					break
-				var dy := get_deck_y(deck, ks) + 1.35
-				var pos := world_pos_on_track(ks, lat, dy)
-				var mi := MeshInstance3D.new()
-				mi.mesh = dia_mesh
-				mi.material_override = dia_mat
-				mi.position = pos
-				_content_root.add_child(mi)
-				diamonds.append({"s": ks, "pos": pos, "base_y": dy, "mesh": mi, "collected": false})
-			ds += 420.0
-			line_idx += 1
-
-	# Bonus high-reward diamond line on Track 1 split upper bridges
-	if track_id == 1:
-		for b in SPLIT_BRIDGES:
-			var bs0: float = float(b["s_start"]) + 90.0
-			var bs1: float = float(b["s_end"]) - 90.0
-			var lmin: float = float(b["lat_min"])
-			var lmax: float = float(b["lat_max"])
-			if reverse_mode:
-				var tmp := -lmax
-				lmax = -lmin
-				lmin = tmp
-			var mid_lat := (lmin + lmax) * 0.5
-			var ks := bs0
-			while ks < bs1:
-				var sb := _sample_split_bridge(ks, mid_lat, 999.0)
-				if bool(sb.get("hit", false)):
-					var dy := float(sb["y"]) + 1.4
-					var pos := world_pos_on_track(ks, mid_lat, dy)
-					var mi := MeshInstance3D.new()
-					mi.mesh = dia_mesh
-					mi.material_override = dia_mat
-					mi.position = pos
-					_content_root.add_child(mi)
-					diamonds.append({"s": ks, "pos": pos, "base_y": dy, "mesh": mi, "collected": false})
-				ks += 36.0
-
-func _create_faceted_diamond_mesh() -> ArrayMesh:
+func _build_split_decks(cfg: Dictionary) -> void:
+	var split_decks: Array = cfg["splits"]
+	var mat := _make_asphalt_material(cfg, true)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var top := Vector3(0, 0.95, 0)
-	var bot := Vector3(0, -0.95, 0)
-	var ring: Array[Vector3] = []
-	for i in range(6):
-		var a := float(i) * TAU / 6.0
-		ring.append(Vector3(cos(a) * 0.58, 0.0, sin(a) * 0.58))
-	for i in range(6):
-		var n := (i + 1) % 6
-		st.add_vertex(top); st.add_vertex(ring[n]); st.add_vertex(ring[i])
-		st.add_vertex(bot); st.add_vertex(ring[i]); st.add_vertex(ring[n])
-	st.generate_normals()
-	return st.commit()
+	var col_tris := PackedVector3Array()
 
-func _build_finish_portal() -> void:
-	var gold := StandardMaterial3D.new()
-	gold.albedo_color = Color(1.0, 0.84, 0.16)
-	gold.emission_enabled = true
-	gold.emission = Color(1.0, 0.78, 0.10)
-	gold.emission_energy_multiplier = 2.6
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = Color(0.16, 0.18, 0.24)
-	dark.metallic = 0.8
-	var sample := sample_deck(TRACK_LENGTH, 80.0)
-	_build_neon_arch(TRACK_LENGTH, float(sample["y"]), gold, gold, dark)
-	_build_checkered_finish()
+	for d_idx in split_decks:
+		# Find frames belonging to this deck_id that are not in_loop/gap/ramp
+		var d_frames: Array[int] = []
+		for i in range(frames.size()):
+			var fr := frames[i]
+			if int(fr["deck_id"]) == int(d_idx) and not bool(fr["in_loop"]) and not bool(fr["is_gap"]) and not bool(fr["is_ramp"]):
+				d_frames.append(i)
+		if d_frames.size() < 90:
+			continue
+		var side := 1.0 if ((int(d_idx) + track_id) % 2 == 0) else -1.0
+		if reverse_mode:
+			side = -side
+		var start_k := int(d_frames.size() * 0.56)
+		var end_k := mini(d_frames.size() - 18, start_k + 62)
+		if end_k - start_k < 25:
+			continue
 
-func _build_checkered_finish() -> void:
-	var sample := sample_deck(TRACK_LENGTH, 80.0)
-	var fy: float = float(sample["y"]) + 0.07
-	var white := StandardMaterial3D.new()
-	white.albedo_color = Color(0.98, 0.98, 1.0)
-	white.emission_enabled = true; white.emission = Color(0.9, 0.9, 1.0); white.emission_energy_multiplier = 0.9
-	var black := StandardMaterial3D.new()
-	black.albedo_color = Color(0.05, 0.05, 0.08)
-	var cols := 10
-	var rows := 3
-	var tile_w := (ROAD_HALF_WIDTH * 2.0) / float(cols)
-	var tile_l := 3.0
-	for r in range(rows):
-		var ts := TRACK_LENGTH - 3.0 + float(r) * tile_l
-		var yaw := atan2(-get_center_dx_ds(ts), 1.0)
-		for c in range(cols):
-			var lat := -ROAD_HALF_WIDTH + (float(c) + 0.5) * tile_w
-			var mi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(tile_w, 0.06, tile_l)
-			mi.mesh = bm
-			mi.material_override = white if (r + c) % 2 == 0 else black
-			mi.position = world_pos_on_track(ts, lat, fy)
-			mi.rotation.y = yaw
-			_content_root.add_child(mi)
+		var lat_in := 2.4 * side
+		var lat_out := 10.6 * side
+		var lat_a := minf(lat_in, lat_out)
+		var lat_b := maxf(lat_in, lat_out)
 
+		for k in range(start_k, end_k):
+			var i0 := d_frames[k]
+			var i1 := d_frames[k + 1]
+			var f0 := frames[i0]
+			var f1 := frames[i1]
+			var t0 := float(k - start_k) / float(end_k - start_k)
+			var t1 := float(k + 1 - start_k) / float(end_k - start_k)
+			var lift0 := 4.4 * sin(clampf(t0, 0.0, 1.0) * PI)
+			var lift1 := 4.4 * sin(clampf(t1, 0.0, 1.0) * PI)
+			# Smooth ramp-up over first 20% and ramp-down over last 20%
+			lift0 = 4.5 * minf(1.0, minf(t0 * 5.0, (1.0 - t0) * 5.0))
+			lift1 = 4.5 * minf(1.0, minf(t1 * 5.0, (1.0 - t1) * 5.0))
 
-func _build_clouds_and_mountains() -> void:
-	# Concept-target atmospheric horizon-softened distant mountain ranges
-	var mtn_near := StandardMaterial3D.new()
-	mtn_near.albedo_color = Color(0.18, 0.13, 0.28) if track_id != 2 else Color(0.12, 0.09, 0.24)
-	mtn_near.roughness = 0.94
-	mtn_near.emission_enabled = true
-	mtn_near.emission = Color(0.28, 0.14, 0.24)
-	mtn_near.emission_energy_multiplier = 0.22
+			var p0: Vector3 = f0["pos"] + f0["up"] * lift0
+			var p1: Vector3 = f1["pos"] + f1["up"] * lift1
+			var r0: Vector3 = f0["right"]
+			var r1: Vector3 = f1["right"]
+			var u0: Vector3 = f0["up"]
+			var u1: Vector3 = f1["up"]
+			var l0 := p0 + r0 * lat_a
+			var ri0 := p0 + r0 * lat_b
+			var l1 := p1 + r1 * lat_a
+			var ri1 := p1 + r1 * lat_b
+			_add_quad(st, l0, ri0, ri1, l1, u0, u1, Vector2(0.0, float(f0["s"])), Vector2(1.0, float(f0["s"])), Vector2(1.0, float(f1["s"])), Vector2(0.0, float(f1["s"])))
+			_add_col_quad(col_tris, l0, ri0, ri1, l1)
 
-	var mtn_far := StandardMaterial3D.new()
-	mtn_far.albedo_color = Color(0.36, 0.22, 0.36) if track_id != 2 else Color(0.20, 0.16, 0.34)
-	mtn_far.roughness = 0.96
-	mtn_far.emission_enabled = true
-	mtn_far.emission = Color(0.55, 0.26, 0.30)
-	mtn_far.emission_energy_multiplier = 0.32
+			# Place an orange booster pad on top of the split deck!
+			if k == (start_k + end_k) >> 1:
+				var pad_pos := (l0 + ri0) * 0.5 + u0 * 0.14
+				_spawn_boost_pad(pad_pos, f0["fwd"], u0, float(f0["s"]))
 
-	# Layered sunset cloud bands (warm gold lower rim + coral mid + violet upper)
-	var cloud_gold := StandardMaterial3D.new()
-	cloud_gold.albedo_color = Color(1.0, 0.72, 0.42, 0.72)
-	cloud_gold.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	cloud_gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var cloud_coral := StandardMaterial3D.new()
-	cloud_coral.albedo_color = Color(0.98, 0.46, 0.48, 0.62)
-	cloud_coral.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	cloud_coral.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var cloud_violet := StandardMaterial3D.new()
-	cloud_violet.albedo_color = Color(0.54, 0.32, 0.62, 0.50)
-	cloud_violet.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	cloud_violet.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if col_tris.size() > 0:
+		_add_mesh_node(st.commit(), mat, "SplitDeckMesh")
+		_add_static_trimesh(col_tris, "SplitDeckCollider", 0.04, 0.02, true)
 
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20261225 + track_id * 97
-	for i in range(56):
-		var ms := rng.randf_range(160.0, TRACK_LENGTH + 500.0)
-		var side := -1.0 if i % 2 == 0 else 1.0
-		var far_band := (i % 3 == 0)
-		var dist := rng.randf_range(340.0, 620.0) if far_band else rng.randf_range(165.0, 340.0)
-		var h := rng.randf_range(190.0, 380.0) if far_band else rng.randf_range(130.0, 260.0)
-		var rad := rng.randf_range(130.0, 250.0) if far_band else rng.randf_range(85.0, 175.0)
-		var mi := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = rng.randf_range(6.0, 18.0)
-		cm.bottom_radius = rad
-		cm.height = h
-		cm.radial_segments = 7
-		mi.mesh = cm
-		mi.material_override = mtn_far if far_band else mtn_near
-		mi.position = Vector3(get_center_x(ms) + side * dist, -55.0 + h * 0.36, get_track_z(ms))
-		_content_root.add_child(mi)
+func _build_arches_and_decor(cfg: Dictionary) -> void:
+	var arch_mat := StandardMaterial3D.new()
+	arch_mat.albedo_color = cfg["arch_col"]
+	arch_mat.emission_enabled = true
+	arch_mat.emission = cfg["arch_col"]
+	arch_mat.emission_energy_multiplier = 2.8
 
-	# Rich layered sunset cloud ribbons flanking the highway & above the horizon
-	var cloud_mats := [cloud_gold, cloud_coral, cloud_violet]
-	for i in range(54):
-		var cs := rng.randf_range(80.0, TRACK_LENGTH + 300.0)
-		var side := -1.0 if i % 2 == 0 else 1.0
-		var layer := i % 3
-		var mi := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = rng.randf_range(24.0, 56.0)
-		sm.height = sm.radius * 0.34
-		mi.mesh = sm
-		mi.scale = Vector3(rng.randf_range(1.6, 2.8), 1.0, rng.randf_range(1.4, 2.4))
-		mi.material_override = cloud_mats[layer]
-		var cy := 95.0 + float(layer) * 58.0 + rng.randf_range(-18.0, 22.0)
-		mi.position = Vector3(get_center_x(cs) + side * rng.randf_range(80.0, 290.0), cy, get_track_z(cs))
-		_content_root.add_child(mi)
+	var arch_mat2 := StandardMaterial3D.new()
+	arch_mat2.albedo_color = cfg["rail_r"]
+	arch_mat2.emission_enabled = true
+	arch_mat2.emission = cfg["rail_r"]
+	arch_mat2.emission_energy_multiplier = 2.8
 
-func _build_guardrail_posts() -> void:
-	var post_mat := StandardMaterial3D.new()
-	post_mat.albedo_color = Color(0.16, 0.24, 0.38)
-	post_mat.metallic = 0.88
-	post_mat.roughness = 0.20
-	post_mat.emission_enabled = true
-	post_mat.emission = Color(0.05, 0.55, 0.85) if track_id != 2 else Color(0.75, 0.15, 0.85)
-	post_mat.emission_energy_multiplier = 0.45
-	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(0.32, 1.25, 0.34)
+	var pillar_mesh := BoxMesh.new()
+	pillar_mesh.size = Vector3(0.75, 11.5, 0.75)
+	var bar_mesh := BoxMesh.new()
+	bar_mesh.size = Vector3(ROAD_HALF_WIDTH * 2.0 + 2.6, 0.85, 0.85)
 
-	var positions: Array[Transform3D] = []
-	for deck in DECKS:
-		var s0: float = float(deck["s_start"])
-		var s1: float = float(deck["s_end"])
-		var ps := s0 + 12.0
-		while ps < s1 - 8.0:
-			if not bool(get_loop_at_s(ps)["in_loop"]):
-				var py := get_deck_y(deck, ps)
-				var yaw := atan2(-get_center_dx_ds(ps), 1.0)
-				for side in [-1.0, 1.0]:
-					var pos := world_pos_on_track(ps, side * 10.90, py + 0.62)
-					var b := Basis(Vector3.UP, yaw)
-					positions.append(Transform3D(b, pos))
-			ps += 34.0
+	for i in range(18, frames.size() - 25, 34):
+		var fr := frames[i]
+		if bool(fr["is_gap"]) or bool(fr["in_loop"]):
+			continue
+		var p: Vector3 = fr["pos"]
+		var r: Vector3 = fr["right"]
+		var u: Vector3 = fr["up"]
+		var f: Vector3 = fr["fwd"]
+		var hw: float = float(fr["half_w"]) + 0.8
+		var mat := arch_mat if ((i / 34) % 2 == 0) else arch_mat2
+		var basis := Basis(r, u, -f)
 
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = post_mesh
-	mm.instance_count = positions.size()
-	for i in range(positions.size()):
-		mm.set_instance_transform(i, positions[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.material_override = post_mat
-	_content_root.add_child(mmi)
+		for side in [-1.0, 1.0]:
+			var pil := MeshInstance3D.new()
+			pil.mesh = pillar_mesh
+			pil.material_override = mat
+			pil.transform = Transform3D(basis, p + r * (hw * side) + u * 5.75)
+			_content_root.add_child(pil)
+
+		var top := MeshInstance3D.new()
+		top.mesh = bar_mesh
+		top.material_override = mat
+		top.transform = Transform3D(basis, p + u * 11.5)
+		_content_root.add_child(top)
+
+func _build_boost_pads() -> void:
+	# Place orange Hot Wheels booster pads before every 360 loop, before every jump ramp, and along straights!
+	for le in loop_entries:
+		var fi: int = maxi(4, int(le["loop_start_frame"]) - 7)
+		var fr := frames[fi]
+		_spawn_boost_pad(fr["pos"] + fr["up"] * 0.12, fr["fwd"], fr["up"], float(fr["s"]))
+		var fi2: int = maxi(2, int(le["loop_start_frame"]) - 16)
+		var fr2 := frames[fi2]
+		_spawn_boost_pad(fr2["pos"] + fr2["up"] * 0.12, fr2["fwd"], fr2["up"], float(fr2["s"]))
+
+	for je in jump_entries:
+		var fi: int = maxi(4, int(je["frame_idx"]) - 6)
+		var fr := frames[fi]
+		_spawn_boost_pad(fr["pos"] + fr["up"] * 0.12, fr["fwd"], fr["up"], float(fr["s"]))
+
+	for i in range(40, frames.size() - 80, 95):
+		var fr := frames[i]
+		if bool(fr["is_gap"]) or bool(fr["in_loop"]):
+			continue
+		var lat := 0.0 if ((i / 95) % 3 == 0) else (4.2 if ((i / 95) % 2 == 0) else -4.2)
+		var pos: Vector3 = fr["pos"] + fr["right"] * lat + fr["up"] * 0.12
+		_spawn_boost_pad(pos, fr["fwd"], fr["up"], float(fr["s"]))
+
+func _spawn_boost_pad(pos: Vector3, fwd: Vector3, up: Vector3, s_val: float) -> void:
+	var right := fwd.cross(up).normalized()
+	var pad := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(5.6, 0.14, 14.0)
+	pad.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.45, 0.06)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.52, 0.08)
+	mat.emission_energy_multiplier = 3.4
+	pad.material_override = mat
+	pad.transform = Transform3D(Basis(right, up, -fwd), pos)
+	_content_root.add_child(pad)
+	boost_pads.append({"pos": pos, "fwd": fwd, "s": s_val})
 
 func _build_boost_rings() -> void:
 	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_color = Color(0.15, 0.96, 1.0)
+	ring_mat.albedo_color = Color(0.10, 0.96, 1.0)
 	ring_mat.emission_enabled = true
-	ring_mat.emission = Color(0.05, 0.92, 1.0)
-	ring_mat.emission_energy_multiplier = 3.2
+	ring_mat.emission = Color(0.10, 0.96, 1.0)
+	ring_mat.emission_energy_multiplier = 4.2
 
-	for i in range(DECKS.size() - 1):
-		var d: Dictionary = DECKS[i]
-		var rs := float(d["s_end"]) + 38.0
-		var ry := float(d["y"]) + 10.0
-		var root := Node3D.new()
-		root.position = Vector3(get_center_x(rs), ry, get_track_z(rs))
-		root.rotation.y = atan2(-get_center_dx_ds(rs), 1.0)
-		var torus := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = 4.6
-		tm.outer_radius = 5.4
-		tm.rings = 20
-		tm.ring_segments = 12
-		torus.mesh = tm
-		torus.rotation.x = PI * 0.5
-		torus.material_override = ring_mat
-		root.add_child(torus)
-		_content_root.add_child(root)
-		boost_rings.append({"s": rs, "pos": root.position, "mesh": root, "collected": false})
+	var tm := TorusMesh.new()
+	tm.inner_radius = 4.6
+	tm.outer_radius = 5.4
+	tm.rings = 24
+	tm.ring_segments = 12
 
-func _build_banked_ramps() -> void:
-	var ramp_mat := StandardMaterial3D.new()
-	ramp_mat.albedo_color = Color(1.0, 0.52, 0.10) if track_id == 1 else Color(0.95, 0.30, 0.85)
-	ramp_mat.emission_enabled = true
-	ramp_mat.emission = ramp_mat.albedo_color
-	ramp_mat.emission_energy_multiplier = 1.8
-	for deck in DECKS:
-		if float(deck["ramp_h"]) <= 0.0:
-			continue
-		var s_end: float = float(deck["s_end"])
-		var y_top := get_deck_y(deck, s_end)
+	var gap_idx := 0
+	var i := 0
+	while i < frames.size():
+		if bool(frames[i]["is_gap"]):
+			var g_start := i
+			while i < frames.size() and bool(frames[i]["is_gap"]):
+				i += 1
+			var g_end := i - 1
+			for slot in [0.35, 0.68]:
+				var fi := clampi(int(lerpf(float(g_start), float(g_end), slot)), g_start, g_end)
+				var fr := frames[fi]
+				var lat := 0.0 if slot < 0.5 else (3.6 if (gap_idx % 2 == 0) else -3.6)
+				var rpos: Vector3 = fr["pos"] + fr["right"] * lat + Vector3.UP * 2.5
+				var ring_root := Node3D.new()
+				ring_root.transform = Transform3D(Basis(fr["right"], fr["up"], -fr["fwd"]), rpos)
+				var mi := MeshInstance3D.new()
+				mi.mesh = tm
+				mi.rotation.x = PI * 0.5
+				mi.material_override = ring_mat
+				ring_root.add_child(mi)
+				_content_root.add_child(ring_root)
+				boost_rings.append({"pos": rpos, "s": float(fr["s"]), "mesh": ring_root, "collected": false})
+			gap_idx += 1
+		else:
+			i += 1
+
+func _build_start_and_finish_gates(cfg: Dictionary) -> void:
+	var f_fin := get_frame_at_s(finish_s)
+	var p: Vector3 = f_fin["pos"]
+	var r: Vector3 = f_fin["right"]
+	var u: Vector3 = f_fin["up"]
+	var f: Vector3 = f_fin["fwd"]
+	var basis := Basis(r, u, -f)
+
+	var fin_mat := StandardMaterial3D.new()
+	fin_mat.albedo_color = Color(1.0, 0.88, 0.18)
+	fin_mat.emission_enabled = true
+	fin_mat.emission = Color(1.0, 0.82, 0.12)
+	fin_mat.emission_energy_multiplier = 4.2
+
+	for side in [-1.0, 1.0]:
+		var pil := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.4, 15.0, 1.4)
+		pil.mesh = bm
+		pil.material_override = fin_mat
+		pil.transform = Transform3D(basis, p + r * ((ROAD_HALF_WIDTH + 1.0) * side) + u * 7.5)
+		_content_root.add_child(pil)
+
+	var banner := MeshInstance3D.new()
+	var bm2 := BoxMesh.new()
+	bm2.size = Vector3(ROAD_HALF_WIDTH * 2.0 + 3.4, 2.2, 1.4)
+	banner.mesh = bm2
+	banner.material_override = fin_mat
+	banner.transform = Transform3D(basis, p + u * 14.5)
+	_content_root.add_child(banner)
+
+func _build_clouds_and_mountains(cfg: Dictionary) -> void:
+	var cloud_mat := StandardMaterial3D.new()
+	cloud_mat.albedo_color = cfg["sky_hor"].lerp(Color(1.0, 0.92, 0.96), 0.45)
+	cloud_mat.emission_enabled = true
+	cloud_mat.emission = cfg["sky_mid"]
+	cloud_mat.emission_energy_multiplier = 0.42
+	cloud_mat.roughness = 0.95
+
+	var mtn_mat := StandardMaterial3D.new()
+	mtn_mat.albedo_color = cfg["mtn_col"]
+	mtn_mat.roughness = 0.92
+
+	var cloud_mesh := SphereMesh.new()
+	cloud_mesh.radius = 28.0
+	cloud_mesh.height = 14.0
+	cloud_mesh.radial_segments = 10
+	cloud_mesh.rings = 6
+
+	var mtn_mesh := CylinderMesh.new()
+	mtn_mesh.top_radius = 12.0
+	mtn_mesh.bottom_radius = 145.0
+	mtn_mesh.height = 240.0
+	mtn_mesh.radial_segments = 7
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(cfg["seed"]) * 97 + track_id * 13
+	for i in range(0, frames.size(), 95):
+		var fr := frames[i]
+		var p: Vector3 = fr["pos"]
+		var r: Vector3 = fr["right"]
 		for side in [-1.0, 1.0]:
-			var fin := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(0.45, 2.2, 16.0)
-			fin.mesh = bm
-			fin.material_override = ramp_mat
-			fin.position = world_pos_on_track(s_end - 8.0, side * 10.6, y_top + 0.8)
-			fin.rotation.y = atan2(-get_center_dx_ds(s_end - 8.0), 1.0)
-			_content_root.add_child(fin)
+			var cl := MeshInstance3D.new()
+			cl.mesh = cloud_mesh
+			cl.material_override = cloud_mat
+			cl.position = p + r * (side * rng.randf_range(75.0, 210.0)) + Vector3(0.0, rng.randf_range(-65.0, 45.0), 0.0)
+			cl.scale = Vector3(rng.randf_range(1.4, 3.2), rng.randf_range(0.6, 1.2), rng.randf_range(1.6, 3.6))
+			_content_root.add_child(cl)
 
-func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-	st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
-	st.add_vertex(a); st.add_vertex(c); st.add_vertex(d)
+			if (i / 95) % 2 == 0:
+				var mt := MeshInstance3D.new()
+				mt.mesh = mtn_mesh
+				mt.material_override = mtn_mat
+				mt.position = p + r * (side * rng.randf_range(260.0, 520.0)) + Vector3(0.0, -165.0, 0.0)
+				mt.scale = Vector3(rng.randf_range(1.0, 1.8), rng.randf_range(0.8, 1.6), rng.randf_range(1.0, 1.8))
+				_content_root.add_child(mt)
 
-func _add_quad_uv(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2) -> void:
-	st.set_uv(ua); st.add_vertex(a)
-	st.set_uv(ub); st.add_vertex(b)
-	st.set_uv(uc); st.add_vertex(c)
-	st.set_uv(ua); st.add_vertex(a)
-	st.set_uv(uc); st.add_vertex(c)
-	st.set_uv(ud); st.add_vertex(d)
+func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n0: Vector3, n1: Vector3, uv_a: Vector2, uv_b: Vector2, uv_c: Vector2, uv_d: Vector2) -> void:
+	st.set_normal(n0); st.set_uv(uv_a); st.add_vertex(a)
+	st.set_normal(n0); st.set_uv(uv_b); st.add_vertex(b)
+	st.set_normal(n1); st.set_uv(uv_c); st.add_vertex(c)
 
-func _commit_mesh(st: SurfaceTool, mat: Material) -> void:
-	st.generate_normals()
+	st.set_normal(n0); st.set_uv(uv_a); st.add_vertex(a)
+	st.set_normal(n1); st.set_uv(uv_c); st.add_vertex(c)
+	st.set_normal(n1); st.set_uv(uv_d); st.add_vertex(d)
+
+func _add_col_quad(arr: PackedVector3Array, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	arr.append(a); arr.append(b); arr.append(c)
+	arr.append(a); arr.append(c); arr.append(d)
+
+func _add_mesh_node(mesh: ArrayMesh, mat: Material, node_name: String) -> void:
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
+	mi.name = node_name
+	mi.mesh = mesh
 	mi.material_override = mat
 	_content_root.add_child(mi)
+
+func _add_static_trimesh(tris: PackedVector3Array, node_name: String, friction_v: float, bounce_v: float, backface: bool) -> void:
+	var sb := StaticBody3D.new()
+	sb.name = node_name
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	var pm := PhysicsMaterial.new()
+	pm.friction = friction_v
+	pm.bounce = bounce_v
+	sb.physics_material_override = pm
+	var cs := CollisionShape3D.new()
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = backface
+	shape.set_faces(tris)
+	cs.shape = shape
+	sb.add_child(cs)
+	_content_root.add_child(sb)
