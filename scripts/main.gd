@@ -29,19 +29,21 @@ var _was_airborne: bool = false
 var _cam_pitch_extra: float = 0.0
 var _cam_look: Vector3 = Vector3.ZERO
 var _cam_yaw: float = 0.0
+var _cam_up: Vector3 = Vector3.UP
 var _shake_t: float = 0.0
 var _debug_accum: float = 0.0
 var _boot_msec: int = 0
 var _finish_cam: float = 0.0
-var _player_active_t: float = 0.0
-var _garage_orbit: float = 0.5
+var _garage_orbit: float = 0.6
 var _garage_flame_preview_t: float = 0.0
 var _bump_callout_cd: float = 0.0
 var _slip_callout_cd: float = 0.0
+var _pair_bump_cd: Dictionary = {}
+var _max_bump_drop_mph: float = 0.0
 var _min_car_sep: float = 99.0
 var _cam_track_y: float = 210.0
 
-const BUILD_STAMP := "2026-12-25-all-in-one-v1"
+const BUILD_STAMP := "2026-12-25-core-proof-v2"
 
 func _ready() -> void:
 	save_mgr = SaveManager.new()
@@ -66,9 +68,9 @@ func _ready() -> void:
 	_apply_player_car_and_upgrades(selected_car_id, true)
 
 	var rival_specs := [
-		["VEX", "viper-muscle", Color(0.0, 0.9, 1.0), Color(0.06, 0.68, 0.96), 0.97],
-		["KIRA", "hyper-nova", Color(1.0, 0.25, 0.82), Color(0.95, 0.15, 0.68), 0.94],
-		["JAX", "solaris-x", Color(1.0, 0.78, 0.15), Color(0.98, 0.80, 0.12), 0.91],
+		["VEX", "viper-muscle", Color(0.0, 0.9, 1.0), Color(0.06, 0.68, 0.96), 0.98],
+		["KIRA", "hyper-nova", Color(1.0, 0.25, 0.82), Color(0.95, 0.15, 0.68), 0.95],
+		["JAX", "solaris-x", Color(1.0, 0.78, 0.15), Color(0.98, 0.80, 0.12), 0.92],
 	]
 	for rs in rival_specs:
 		var r := RacerController.new()
@@ -124,20 +126,24 @@ func _reset_race(auto_start: bool) -> void:
 	_perfect_launch_used = false
 	_was_airborne = false
 	_cam_pitch_extra = 0.0
+	_cam_up = Vector3.UP
+	_pair_bump_cd.clear()
+	_max_bump_drop_mph = 0.0
 	_min_car_sep = 99.0
 	track.reset_collectibles()
+	hud.reset_slider()
 	hud.set_paused_ui(false)
 	if not garage_open:
 		hud.set_start_visible(not auto_start)
 
 	player.reset_to_start(14.0, 0.0)
-	var starts := [[28.0, -4.0], [40.0, 4.0], [52.0, 0.0]]
+	var starts := [[28.0, -4.2], [40.0, 4.2], [52.0, 0.0]]
 	for i in range(rivals.size()):
 		rivals[i].reset_to_start(float(starts[i][0]), float(starts[i][1]))
 	_update_camera(1.0)
 
 func _on_race_started() -> void:
-	if Time.get_ticks_msec() - _boot_msec < 500:
+	if Time.get_ticks_msec() - _boot_msec < 450:
 		hud.set_start_visible(true)
 		return
 	if started:
@@ -196,7 +202,7 @@ func _on_flip_requested() -> void:
 func _on_garage_opened() -> void:
 	garage_open = true
 	started = false
-	_garage_orbit = 0.55
+	_garage_orbit = 0.65
 	_apply_player_car_and_upgrades(selected_car_id, false)
 	hud.refresh_menus()
 
@@ -227,15 +233,11 @@ func _on_garage_car_unlock_or_select(car_id: String, test_drive: bool) -> void:
 		save_mgr.save_data()
 		_apply_player_car_and_upgrades(car_id, false)
 		hud.refresh_menus()
-		hud.show_banner("EQUIPPED!", 1.0)
 	else:
 		if save_mgr.unlock_car(car_id):
 			selected_car_id = car_id
 			_apply_player_car_and_upgrades(car_id, false)
 			hud.refresh_menus()
-			hud.show_banner("CAR UNLOCKED!", 1.4)
-		else:
-			hud.show_banner("NEED MORE CREDITS!", 1.2)
 
 func _on_garage_custom_changed(field: String, idx: int) -> void:
 	save_mgr.set_custom_field(selected_car_id, field, idx)
@@ -254,9 +256,6 @@ func _on_garage_upgrade_requested(stat_name: String) -> void:
 	if save_mgr.upgrade_stat(selected_car_id, stat_name):
 		_apply_player_car_and_upgrades(selected_car_id, false)
 		hud.refresh_menus()
-		hud.show_banner("UPGRADED %s!" % stat_name.to_upper(), 1.2)
-	else:
-		hud.show_banner("MAXED OR NEED CREDITS!", 1.2)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -291,7 +290,6 @@ func _process(dt: float) -> void:
 		_push_web_debug(cdt)
 		return
 
-	# 3-2-1-GO! Countdown + Perfect Launch
 	var want_nitro := Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_SHIFT) or hud.touch_nitro
 	if countdown_timer > 0.0:
 		countdown_timer = maxf(0.0, countdown_timer - cdt)
@@ -321,14 +319,16 @@ func _process(dt: float) -> void:
 	race_time += cdt
 	_bump_callout_cd = maxf(0.0, _bump_callout_cd - cdt)
 	_slip_callout_cd = maxf(0.0, _slip_callout_cd - cdt)
+	for k in _pair_bump_cd.keys():
+		_pair_bump_cd[k] = maxf(0.0, float(_pair_bump_cd[k]) - cdt)
 
-	# Gather player analog steering (Keyboard + Analog Slide-to-Steer + Optional Tilt)
+	# Gather player analog steering (Keyboard + Bulletproof Slide-to-Steer + Optional Tilt)
 	var steer := 0.0
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		steer += 1.0
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		steer -= 1.0
-	if absf(hud.slider_steer) > 0.02:
+	if absf(hud.slider_steer) > 0.015:
 		steer = clampf(steer - hud.slider_steer, -1.0, 1.0)
 	if tilt_enabled:
 		var accel := Input.get_accelerometer()
@@ -339,7 +339,7 @@ func _process(dt: float) -> void:
 
 	# Slipstream Drafting Check
 	var in_slip := false
-	if not player.airborne and not player.finished:
+	if not player.airborne and not player.in_loop and not player.finished:
 		for r in rivals:
 			var ds := r.s - player.s
 			if ds > 6.0 and ds < 32.0 and absf(r.lateral - player.lateral) < 3.2 and absf(r.y - player.y) < 2.2:
@@ -347,49 +347,28 @@ func _process(dt: float) -> void:
 				break
 	player.slipstream_active = in_slip
 	if in_slip and _slip_callout_cd <= 0.0:
-		_slip_callout_cd = 3.2
+		_slip_callout_cd = 3.4
 		hud.show_banner("SLIPSTREAM DRAFT!", 1.1)
 
 	var prev_finished := player.finished
 	player.step_racer(cdt, steer, want_nitro, want_brake, race_time, false)
 
+	if player.loop_completed_event:
+		hud.show_banner("360 MEGA LOOP COMPLETE! +18 NITRO", 1.5)
 	if player.flip_landed_event:
 		hud.show_banner("AERIAL FLIP! +25 NITRO +50 CR", 1.5)
-
 	if player.airborne and not _was_airborne:
 		hud.show_banner("SKY DROP! STEER OR FLIP MID-AIR!", 1.4)
 	_was_airborne = player.airborne
-
-	if absf(steer) > 0.03:
-		_player_active_t = 6.0
-	else:
-		_player_active_t = maxf(0.0, _player_active_t - cdt)
 
 	for r in rivals:
 		r.rubber_target_s = player.s
 		r.step_racer(cdt, 0.0, false, false, race_time, false)
 
-	# Solid 3D Car-to-Car Collision Resolution (ZERO ghosting/phasing inside rivals!)
+	# Solid, Fair Car-to-Car Collisions (<= 15 MPH player trim, shove rival aside, 0.40s cooldown, ZERO bounce loop!)
 	_resolve_car_collisions()
 
-	# Grounded pack rubber-banding (NEVER leaves a rival floating or launching off flat road!)
-	var pack_ok := _player_active_t > 0.0 and player.speed_mps > 42.0 and not player.finished
-	if pack_ok and player.wall_contact and player.speed_mps < 36.0:
-		pack_ok = false
-	if pack_ok:
-		var slots := [30.0, 62.0, -34.0]
-		for i in range(rivals.size()):
-			var rv := rivals[i]
-			if rv.finished or rv.airborne:
-				continue
-			var want := player.s + float(slots[i])
-			var gap := want - rv.s
-			if absf(rv.s - player.s) > 115.0:
-				rv.snap_to_track_s(clampf(player.s + float(slots[i]), 20.0, TrackBuilder.TRACK_LENGTH - 120.0))
-			elif absf(gap) > 28.0:
-				var step := clampf(gap, -65.0 * cdt, 65.0 * cdt)
-				rv.snap_to_track_s(rv.s + step)
-
+	# ZERO teleport rubber-banding! Rank computed strictly from true track progress s every frame!
 	var rank := _live_rank()
 	var rival_progs := []
 	for r in rivals:
@@ -403,7 +382,7 @@ func _process(dt: float) -> void:
 		cdt, player.get_mph(), player.gear, player.nitro, player.nitro_cap,
 		player.nitro_active, player.airborne, rank, rivals.size() + 1,
 		player.diamonds_collected, save_mgr.credits + player.credits_earned,
-		player.get_progress(), rival_progs
+		race_time, player.get_progress(), rival_progs
 	)
 	_update_camera(cdt)
 	_push_web_debug(cdt)
@@ -419,7 +398,7 @@ func _resolve_car_collisions() -> void:
 		for j in range(i + 1, all_cars.size()):
 			var a := all_cars[i]
 			var b := all_cars[j]
-			if a.finished or b.finished:
+			if a.finished or b.finished or a.in_loop or b.in_loop:
 				continue
 			if absf(a.y - b.y) > 2.3:
 				continue
@@ -429,41 +408,56 @@ func _resolve_car_collisions() -> void:
 			if i == 0:
 				_min_car_sep = minf(_min_car_sep, sep)
 			if absf(ds) < min_len and absf(dlat) < min_wid:
+				var key := "%d_%d" % [i, j]
+				var on_cd := float(_pair_bump_cd.get(key, 0.0)) > 0.0
 				var pen_s := min_len - absf(ds)
 				var pen_lat := min_wid - absf(dlat)
-				if pen_lat <= pen_s * 0.72:
-					# Side-by-side shove!
+				if pen_lat <= pen_s * 0.78:
+					# Side-by-side shove — push rival cleanly aside!
 					var dir := 1.0 if dlat >= 0.0 else -1.0
-					var shift := pen_lat * 0.56
-					_shift_car_lat(a, dir * shift)
-					_shift_car_lat(b, -dir * shift)
-					a.trigger_bump_sparks(-dir)
-					b.trigger_bump_sparks(dir)
-					if (a.is_player or b.is_player) and _bump_callout_cd <= 0.0:
-						_bump_callout_cd = 1.6
-						hud.show_banner("RIVAL SHOVE!", 1.0)
-						sfx.play_land(0.55)
+					_shift_car_lat(a, dir * (pen_lat * 0.42 if a.is_player else pen_lat * 0.65))
+					_shift_car_lat(b, -dir * (pen_lat * 0.42 if b.is_player else pen_lat * 0.65))
+					if not on_cd:
+						_pair_bump_cd[key] = 0.40
+						if not a.is_player: a.ai_lane_target = clampf(a.lateral + dir * 2.5, -6.5, 6.5)
+						if not b.is_player: b.ai_lane_target = clampf(b.lateral - dir * 2.5, -6.5, 6.5)
+						a.trigger_bump_sparks(-dir)
+						b.trigger_bump_sparks(dir)
+						if (a.is_player or b.is_player) and _bump_callout_cd <= 0.0:
+							_bump_callout_cd = 1.6
+							hud.show_banner("RIVAL SHOVE!", 1.0)
+							sfx.play_bump(0.65)
 				else:
-					# Rear-end solid bumper collision — separate cleanly with fair momentum transfer!
+					# Rear-end collision: shove RIVAL forward & aside, trim player <= 15 MPH, 0.40s cooldown!
 					var front := a if ds >= 0.0 else b
 					var rear := b if ds >= 0.0 else a
-					var push_s := pen_s + 0.18
-					rear.s = maxf(0.0, front.s - min_len - 0.15)
+					rear.s = maxf(0.0, front.s - min_len - 0.22)
 					var rp := track.world_pos_on_track(rear.s, rear.lateral, rear.y)
 					rear.pos_x = rp.x
 					rear.pos_z = rp.z
-					# Fair momentum exchange (no harsh 80 MPH drain!)
-					var avg_spd := (front.speed_mps + rear.speed_mps) * 0.5
-					front.speed_mps = maxf(front.speed_mps, avg_spd + 4.0)
-					rear.speed_mps = maxf(rear.speed_mps * 0.94, front.speed_mps - 4.0)
-					var kick := 1.0 if (rear.lateral >= front.lateral) else -1.0
-					_shift_car_lat(rear, kick * 0.45)
-					front.trigger_bump_sparks(0.0)
-					rear.trigger_bump_sparks(kick)
-					if (a.is_player or b.is_player) and _bump_callout_cd <= 0.0:
-						_bump_callout_cd = 1.6
-						hud.show_banner("BUMPER BUMP!", 1.0)
-						sfx.play_land(0.6)
+					if not on_cd:
+						_pair_bump_cd[key] = 0.40
+						var before_mph := player.get_mph()
+						# Shove front rival forward & laterally out of the lane so player can pass!
+						var kick := -1.0 if (front.lateral <= rear.lateral) else 1.0
+						if not front.is_player:
+							front.speed_mps = minf(140.0, front.speed_mps + 9.0)
+							_shift_car_lat(front, kick * 1.45)
+							front.ai_lane_target = clampf(front.lateral + kick * 2.6, -6.5, 6.5)
+						# Strictly cap player speed trim to at most 5.2 m/s (~11.6 MPH <= 15 MPH!)
+						if rear.is_player:
+							var trim := minf(5.2, maxf(0.0, rear.speed_mps - front.speed_mps) * 0.45 + 2.0)
+							rear.speed_mps = maxf(30.0, rear.speed_mps - trim)
+						else:
+							rear.speed_mps = maxf(30.0, rear.speed_mps - 4.5)
+						var drop_mph := maxf(0.0, before_mph - player.get_mph())
+						_max_bump_drop_mph = maxf(_max_bump_drop_mph, drop_mph)
+						front.trigger_bump_sparks(0.0)
+						rear.trigger_bump_sparks(-kick)
+						if (a.is_player or b.is_player) and _bump_callout_cd <= 0.0:
+							_bump_callout_cd = 1.6
+							hud.show_banner("SHOVE & PASS!", 1.0)
+							sfx.play_bump(0.75)
 
 func _shift_car_lat(car: RacerController, delta_lat: float) -> void:
 	car.lateral = clampf(car.lateral + delta_lat, -TrackBuilder.CAR_MAX_LATERAL, TrackBuilder.CAR_MAX_LATERAL)
@@ -478,7 +472,6 @@ func _handle_race_finish(rank: int) -> void:
 	save_mgr.add_rewards(total_cr, player.diamonds_collected)
 
 	if cup_mode:
-		# Rank all 4 racers by s for Cup points
 		var standings := [{"name": "YOU", "s": player.s}]
 		for r in rivals:
 			standings.append({"name": r.racer_name, "s": r.s})
@@ -500,15 +493,44 @@ func _handle_race_finish(rank: int) -> void:
 		hud.show_finish(ord[clampi(rank - 1, 0, 3)], player.finish_time, player.diamonds_collected, total_cr)
 
 func _update_garage_camera(dt: float) -> void:
-	var target := player.global_position + Vector3(0.0, 0.85, 0.0)
-	var dist := 5.6
-	var h := 1.85
-	var pos := target + Vector3(sin(_garage_orbit) * dist, h, cos(_garage_orbit) * dist)
+	# Frame 3D turntable car cleanly in the unobstructed LEFT half (landscape) or UPPER half (portrait)!
+	var css := hud._css_viewport()
+	var portrait := css.y > css.x
+	var car_center := player.global_position + Vector3(0.0, 0.85, 0.0)
+	var dist := 6.6 if portrait else 5.8
+	var h := 1.85 if portrait else 1.65
+	var pos := car_center + Vector3(sin(_garage_orbit) * dist, h, cos(_garage_orbit) * dist)
+	var cam_fwd := (car_center - pos).normalized()
+	var cam_right := cam_fwd.cross(Vector3.UP).normalized()
+	# Shift look target right in landscape (moves car left!) or down in portrait (moves car up!)
+	var look_pt := car_center + (Vector3(0.0, -1.55, 0.0) if portrait else (cam_right * 1.65 + Vector3(0.0, -0.15, 0.0)))
 	camera.global_position = camera.global_position.lerp(pos, minf(1.0, dt * 8.0))
-	camera.look_at(target + Vector3(0.0, -0.35, 0.0), Vector3.UP)
+	camera.look_at(look_pt, Vector3.UP)
 	camera.fov = lerpf(camera.fov, 54.0, minf(1.0, dt * 6.0))
 
 func _update_camera(dt: float) -> void:
+	# Smooth 360-degree Loop Chase Camera — stays INSIDE the loop showing the car upside-down!
+	if player.in_loop and player.loop_frame.has("forward"):
+		var lf := player.loop_frame
+		var lfwd: Vector3 = lf["forward"]
+		var lup: Vector3 = lf["up"]
+		var lcenter: Vector3 = lf["loop_center"]
+		var R: float = float(lf["radius"])
+		var desired_pos: Vector3 = player.global_position - lfwd * 6.8 + lup * 2.8
+		# Keep camera strictly inside the loop so it never clips outside the orange shell
+		var from_c := desired_pos - lcenter
+		if from_c.length() > R - 2.4:
+			desired_pos = lcenter + from_c.normalized() * (R - 2.4)
+		camera.global_position = camera.global_position.lerp(desired_pos, minf(1.0, dt * 10.0))
+		_cam_up = _cam_up.lerp(lup, minf(1.0, dt * 6.5)).normalized()
+		if _cam_up.length() < 0.2:
+			_cam_up = Vector3.UP
+		var look_pt: Vector3 = player.global_position + lfwd * 10.0 + lup * 0.8
+		camera.look_at(look_pt, _cam_up)
+		camera.fov = lerpf(camera.fov, 78.0, minf(1.0, dt * 5.0))
+		return
+
+	_cam_up = _cam_up.lerp(Vector3.UP, minf(1.0, dt * 6.0)).normalized()
 	var blended := lerp_angle(player.cam_track_yaw, player.vel_yaw, 0.36)
 	if _cam_look == Vector3.ZERO and dt >= 0.9:
 		_cam_yaw = blended
@@ -527,8 +549,7 @@ func _update_camera(dt: float) -> void:
 	var height := 2.28 + _cam_pitch_extra * 0.36
 	var target_cam_pos := player.global_position + back_dir * dist + Vector3(0, height, 0)
 
-	# STRICT CAMERA FLOOR CLAMP: camera NEVER dips underneath the track surface!
-	var cam_proj := track.project_world(target_cam_pos.x, target_cam_pos.z, player.y + 18.0)
+	var cam_proj := track.project_world(target_cam_pos.x, target_cam_pos.z, player.y + 18.0, player.s)
 	if bool(cam_proj["has_deck"]):
 		_cam_track_y = float(cam_proj["y"])
 		target_cam_pos.y = maxf(target_cam_pos.y, _cam_track_y + 1.25)
@@ -546,7 +567,7 @@ func _update_camera(dt: float) -> void:
 	var look_down_y := -1.0 * _cam_pitch_extra
 	var look_target := player.global_position - back_dir * (14.0 + _cam_pitch_extra * 6.0) + Vector3(0, 1.05 + look_down_y, 0)
 	_cam_look = look_target
-	camera.look_at(_cam_look, Vector3.UP)
+	camera.look_at(_cam_look, _cam_up)
 
 	if player.finished:
 		_finish_cam = lerpf(_finish_cam, 1.0, 1.0 - exp(-2.2 * maxf(dt, 0.0001)))
@@ -560,11 +581,12 @@ func _update_camera(dt: float) -> void:
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-4.5 * maxf(dt, 0.0001)))
 
 func _live_rank() -> int:
+	# Strictly computed from true track progress s every frame!
 	var rank := 1
 	if player == null:
 		return rank
 	for r in rivals:
-		if r.s > player.s + 1.0:
+		if r.s > player.s:
 			rank += 1
 	return rank
 
@@ -580,37 +602,30 @@ func _push_web_debug(dt: float) -> void:
 		return
 	_debug_accum = 0.0
 	var wheel_min_y := player.visual.get_world_min_y() if player.visual != null else player.y
-	var max_r_float := 0.0
-	for r in rivals:
-		if not r.airborne:
-			var rs := track.sample_deck(r.s, r.y + 3.0, r.lateral)
-			if bool(rs["has_deck"]):
-				max_r_float = maxf(max_r_float, absf(r.y - float(rs["y"])))
-	var c := save_mgr.get_custom(selected_car_id)
-	var u := save_mgr.get_upgrades(selected_car_id)
-	var js := "window.skyDropDebug = {ready:true,build:'%s',started:%s,paused:%s,finished:%s,garage:%s,countdown:%.2f,trackId:%d,trackName:'%s',reverse:%s,cupMode:%s,cupRace:%d,mph:%.1f,gear:%d,nitro:%.1f,nitroCap:%.1f,nitroActive:%s,airborne:%s,flipping:%s,flips:%d,slipstream:%s,drifting:%s,deckId:%d,s:%.1f,y:%.2f,wheelMinY:%.2f,camY:%.2f,camTrackY:%.2f,lateral:%.2f,diamonds:%d,credits:%d,carId:'%s',progress:%.3f,fov:%.1f,fps:%d,raceTime:%.2f,wallHits:%d,wall:%s,rank:%d,steer:%.2f,sliderSteer:%.2f,minCarSep:%.2f,rivalMaxFloat:%.3f,rivalS:[%.1f,%.1f,%.1f],rivalAir:[%s,%s,%s],paintIdx:%d,flameIdx:%d,glowIdx:%d,rimIdx:%d,upg:[%d,%d,%d]};" % [
+	var srect := hud.get_slider_css_rect()
+	var rrect := hud.get_reverse_btn_css_rect()
+	var js := "window.skyDropDebug = {ready:true,build:'%s',started:%s,paused:%s,finished:%s,garage:%s,hudHiddenInGarage:%s,countdown:%.2f,trackId:%d,trackName:'%s',reverse:%s,cupMode:%s,mph:%.1f,gear:%d,nitro:%.1f,nitroActive:%s,airborne:%s,inLoop:%s,carUpY:%.3f,loopTheta:%.2f,flips:%d,slipstream:%s,s:%.1f,y:%.2f,wheelMinY:%.2f,camY:%.2f,camTrackY:%.2f,lateral:%.2f,diamonds:%d,credits:%d,carId:'%s',progress:%.3f,raceTime:%.2f,raceTimeStr:'%s',wallHits:%d,rank:%d,steer:%.2f,sliderSteer:%.2f,knobFrac:%.2f,maxBumpDropMph:%.1f,rivalS:[%.1f,%.1f,%.1f],sliderRect:[%.1f,%.1f,%.1f,%.1f],revBtnRect:[%.1f,%.1f,%.1f,%.1f]};" % [
 		BUILD_STAMP,
 		"true" if started else "false",
 		"true" if paused else "false",
 		"true" if player.finished else "false",
 		"true" if garage_open else "false",
+		"true" if hud.is_racing_hud_hidden() else "false",
 		countdown_timer,
 		track.track_id,
 		track.get_track_name(),
 		"true" if track.reverse_mode else "false",
 		"true" if cup_mode else "false",
-		cup_race_idx,
 		player.get_mph(),
 		player.gear,
 		player.nitro,
-		player.nitro_cap,
 		"true" if player.nitro_active else "false",
 		"true" if player.airborne else "false",
-		"true" if player.flipping else "false",
+		"true" if player.in_loop else "false",
+		player.car_up.y,
+		player.loop_theta,
 		player.flips_completed,
 		"true" if player.slipstream_active else "false",
-		"true" if player.is_drifting else "false",
-		player.current_deck_id,
 		player.s,
 		player.y,
 		wheel_min_y,
@@ -621,26 +636,16 @@ func _push_web_debug(dt: float) -> void:
 		save_mgr.credits,
 		selected_car_id,
 		player.get_progress(),
-		camera.fov,
-		int(Engine.get_frames_per_second()),
 		race_time,
+		hud.format_time(race_time),
 		player.wall_hits,
-		"true" if player.wall_contact else "false",
 		_live_rank(),
 		player.steer_val,
 		hud.slider_steer,
-		_min_car_sep,
-		max_r_float,
+		hud._visual_knob,
+		_max_bump_drop_mph,
 		rivals[0].s, rivals[1].s, rivals[2].s,
-		"true" if rivals[0].airborne else "false",
-		"true" if rivals[1].airborne else "false",
-		"true" if rivals[2].airborne else "false",
-		int(c.get("paint_idx", 0)),
-		int(c.get("flame_idx", 0)),
-		int(c.get("underglow_idx", 0)),
-		int(c.get("rim_idx", 0)),
-		int(u.get("speed", 0)),
-		int(u.get("grip", 0)),
-		int(u.get("nitro", 0)),
+		float(srect[0]), float(srect[1]), float(srect[2]), float(srect[3]),
+		float(rrect[0]), float(rrect[1]), float(rrect[2]), float(rrect[3]),
 	]
 	JavaScriptBridge.eval(js)

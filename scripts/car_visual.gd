@@ -346,12 +346,12 @@ func _make_flame_node(flame_col: Color) -> Node3D:
 	var outer := MeshInstance3D.new()
 	var oc := CylinderMesh.new()
 	oc.top_radius = 0.01
-	oc.bottom_radius = 0.20
-	oc.height = 1.65
-	oc.radial_segments = 10
+	oc.bottom_radius = 0.24
+	oc.height = 2.85
+	oc.radial_segments = 12
 	outer.mesh = oc
 	outer.rotation.x = PI * 0.5
-	outer.position.z = 0.80
+	outer.position.z = 1.42
 	var om := StandardMaterial3D.new()
 	om.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	om.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -363,13 +363,13 @@ func _make_flame_node(flame_col: Color) -> Node3D:
 
 	var inner := MeshInstance3D.new()
 	var ic := CylinderMesh.new()
-	ic.top_radius = 0.005
-	ic.bottom_radius = 0.11
-	ic.height = 1.15
-	ic.radial_segments = 8
+	ic.top_radius = 0.008
+	ic.bottom_radius = 0.13
+	ic.height = 1.95
+	ic.radial_segments = 10
 	inner.mesh = ic
 	inner.rotation.x = PI * 0.5
-	inner.position.z = 0.56
+	inner.position.z = 0.96
 	var im := StandardMaterial3D.new()
 	im.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	im.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -526,7 +526,7 @@ func update_visuals(
 			drift_smoke.scale = Vector3(1.0, 0.85 + 0.25 * sin(_smoke_time), 0.9 + 0.2 * cos(_smoke_time))
 
 	if shadow_mesh != null:
-		shadow_mesh.visible = has_ground and height_above_ground < 55.0
+		shadow_mesh.visible = has_ground and height_above_ground < 55.0 and ground_normal.y > 0.5
 		if shadow_mesh.visible:
 			var h := maxf(0.0, height_above_ground)
 			shadow_mesh.global_position = ground_pos + ground_normal * 0.09
