@@ -1,17 +1,21 @@
 extends Node3D
 class_name TrackBuilder
 
-const TRACK_LENGTH: float = 3400.0
+const TRACK_LENGTH: float = 13400.0
+const FINISH_DECK_END: float = 13920.0
 const ROAD_HALF_WIDTH: float = 11.0
 const CAR_MAX_LATERAL: float = 9.55
 const STEP_S: float = 6.0
 
-# 4 elevated sky-drop decks with true vertical drops & generous landing overlap
+# 7 elevated sky-drop decks with true vertical drops, long straights, and a finish runoff
 const DECKS := [
-	{"id": 0, "s_start": -40.0,  "s_end": 440.0,  "y": 120.0, "ramp_start": 382.0, "ramp_h": 8.5},
-	{"id": 1, "s_start": 430.0,  "s_end": 1380.0, "y": 82.0,  "ramp_start": 1322.0, "ramp_h": 8.5},
-	{"id": 2, "s_start": 1370.0, "s_end": 2380.0, "y": 44.0,  "ramp_start": 2322.0, "ramp_h": 8.5},
-	{"id": 3, "s_start": 2370.0, "s_end": 3460.0, "y": 10.0,  "ramp_start": 9999.0, "ramp_h": 0.0},
+	{"id": 0, "s_start": -40.0,    "s_end": 1900.0,  "y": 210.0, "ramp_start": 1842.0, "ramp_h": 8.5},
+	{"id": 1, "s_start": 1890.0,   "s_end": 3800.0,  "y": 176.0, "ramp_start": 3742.0, "ramp_h": 8.5},
+	{"id": 2, "s_start": 3790.0,   "s_end": 5700.0,  "y": 142.0, "ramp_start": 5642.0, "ramp_h": 8.5},
+	{"id": 3, "s_start": 5690.0,   "s_end": 7600.0,  "y": 108.0, "ramp_start": 7542.0, "ramp_h": 8.5},
+	{"id": 4, "s_start": 7590.0,   "s_end": 9500.0,  "y": 74.0,  "ramp_start": 9442.0, "ramp_h": 8.5},
+	{"id": 5, "s_start": 9490.0,   "s_end": 11400.0, "y": 40.0,  "ramp_start": 11342.0, "ramp_h": 8.5},
+	{"id": 6, "s_start": 11390.0,  "s_end": 13920.0, "y": 12.0,  "ramp_start": 99999.0, "ramp_h": 0.0},
 ]
 
 var boost_pads: Array[Dictionary] = []
@@ -23,6 +27,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_all_decks()
 	_build_boost_pads()
+	_build_guardrail_posts()
 	_build_diamonds()
 	_build_finish_portal()
 	_build_clouds_and_mountains()
@@ -104,6 +109,26 @@ func sample_deck(s: float, y_hint: float) -> Dictionary:
 		"normal": normal,
 		"yaw": atan2(-dx, 1.0),
 	}
+
+
+func project_world(x: float, z: float, y_hint: float) -> Dictionary:
+	var s := -z
+	for _i in range(6):
+		var cx := get_center_x(s)
+		var dx := get_center_dx_ds(s)
+		var tx := dx
+		var tz := -1.0
+		var denom := tx * tx + tz * tz
+		s += ((x - cx) * tx + (z + s) * tz) / maxf(0.001, denom)
+	var sample := sample_deck(s, y_hint)
+	var cx2 := get_center_x(s)
+	var dx2 := get_center_dx_ds(s)
+	var right := Vector3(1.0, 0.0, dx2).normalized()
+	var lateral := (x - cx2) * right.x + (z + s) * right.z
+	sample["s"] = s
+	sample["lateral"] = lateral
+	sample["track_yaw"] = atan2(-dx2, 1.0)
+	return sample
 
 func world_pos_on_track(s: float, lateral: float, y_val: float) -> Vector3:
 	var cx := get_center_x(s)
@@ -394,10 +419,13 @@ func _build_boost_pads() -> void:
 	pad_mat.emission_energy_multiplier = 2.4
 
 	var pad_specs := [
-		[150.0, 0.0, 0], [320.0, 0.0, 0],
-		[660.0, -3.5, 1], [940.0, 3.5, 1], [1220.0, 0.0, 1],
-		[1620.0, 0.0, 2], [1920.0, -3.5, 2], [2220.0, 0.0, 2],
-		[2650.0, 0.0, 3], [2980.0, 3.0, 3], [3220.0, 0.0, 3],
+		[280.0, 0.0, 0], [780.0, -3.2, 0], [1280.0, 3.2, 0],
+		[2200.0, 0.0, 1], [2700.0, -3.2, 1], [3200.0, 3.2, 1],
+		[4100.0, 0.0, 2], [4600.0, -3.2, 2], [5100.0, 3.2, 2],
+		[6000.0, 0.0, 3], [6500.0, -3.2, 3], [7000.0, 3.2, 3],
+		[7900.0, 0.0, 4], [8400.0, -3.2, 4], [8900.0, 3.2, 4],
+		[9800.0, 0.0, 5], [10300.0, -3.2, 5], [10800.0, 3.2, 5],
+		[11800.0, 0.0, 6], [12350.0, 3.0, 6], [12900.0, 0.0, 6],
 	]
 	for ps in pad_specs:
 		var s: float = ps[0]
@@ -426,20 +454,29 @@ func _build_diamonds() -> void:
 	dia_mat.emission = Color(0.18, 0.86, 1.0)
 	dia_mat.emission_energy_multiplier = 2.0
 
-	# Lines of 3D faceted crystal diamonds on straights, curves & mid-air jump arcs
+	# Lines of 3D faceted crystal diamonds on straights and mid-air jump arcs
 	var lines := [
-		{"s0": 90.0, "count": 4, "step": 22.0, "lat": -3.2, "deck": 0, "y_off": 1.35},
-		{"s0": 240.0, "count": 4, "step": 22.0, "lat": 3.2, "deck": 0, "y_off": 1.35},
-		# Mid-air jump 1 crystal arc!
-		{"s0": 455.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 124.0},
-		{"s0": 760.0, "count": 5, "step": 22.0, "lat": -4.0, "deck": 1, "y_off": 1.35},
-		{"s0": 1060.0, "count": 5, "step": 22.0, "lat": 3.8, "deck": 1, "y_off": 1.35},
-		{"s0": 1395.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 86.0},
-		{"s0": 1740.0, "count": 5, "step": 22.0, "lat": 0.0, "deck": 2, "y_off": 1.35},
-		{"s0": 2060.0, "count": 4, "step": 22.0, "lat": -3.5, "deck": 2, "y_off": 1.35},
-		{"s0": 2395.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 48.0},
-		{"s0": 2800.0, "count": 5, "step": 22.0, "lat": 0.0, "deck": 3, "y_off": 1.35},
-		{"s0": 3100.0, "count": 4, "step": 22.0, "lat": -2.5, "deck": 3, "y_off": 1.35},
+		{"s0": 180.0, "count": 4, "step": 22.0, "lat": -3.2, "deck": 0, "y_off": 1.35},
+		{"s0": 900.0, "count": 4, "step": 22.0, "lat": 3.2, "deck": 0, "y_off": 1.35},
+		{"s0": 1920.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 214.0},
+		{"s0": 2300.0, "count": 5, "step": 22.0, "lat": -4.0, "deck": 1, "y_off": 1.35},
+		{"s0": 3000.0, "count": 5, "step": 22.0, "lat": 3.8, "deck": 1, "y_off": 1.35},
+		{"s0": 3820.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 180.0},
+		{"s0": 4200.0, "count": 5, "step": 22.0, "lat": 0.0, "deck": 2, "y_off": 1.35},
+		{"s0": 5000.0, "count": 4, "step": 22.0, "lat": -3.5, "deck": 2, "y_off": 1.35},
+		{"s0": 5720.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 146.0},
+		{"s0": 6100.0, "count": 5, "step": 22.0, "lat": 3.4, "deck": 3, "y_off": 1.35},
+		{"s0": 6900.0, "count": 4, "step": 22.0, "lat": -3.4, "deck": 3, "y_off": 1.35},
+		{"s0": 7620.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 112.0},
+		{"s0": 8000.0, "count": 5, "step": 22.0, "lat": 0.0, "deck": 4, "y_off": 1.35},
+		{"s0": 8800.0, "count": 4, "step": 22.0, "lat": 3.2, "deck": 4, "y_off": 1.35},
+		{"s0": 9520.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 78.0},
+		{"s0": 9900.0, "count": 5, "step": 22.0, "lat": -3.2, "deck": 5, "y_off": 1.35},
+		{"s0": 10700.0, "count": 4, "step": 22.0, "lat": 3.2, "deck": 5, "y_off": 1.35},
+		{"s0": 11420.0, "count": 3, "step": 20.0, "lat": 0.0, "deck": -1, "y_abs": 44.0},
+		{"s0": 11900.0, "count": 5, "step": 22.0, "lat": 0.0, "deck": 6, "y_off": 1.35},
+		{"s0": 12500.0, "count": 4, "step": 22.0, "lat": -2.5, "deck": 6, "y_off": 1.35},
+		{"s0": 13000.0, "count": 4, "step": 22.0, "lat": 2.5, "deck": 6, "y_off": 1.35},
 	]
 
 	for ln in lines:
@@ -501,7 +538,34 @@ func _build_finish_portal() -> void:
 	var dark := StandardMaterial3D.new()
 	dark.albedo_color = Color(0.1, 0.1, 0.16)
 	dark.metallic = 0.8
-	_build_neon_arch(TRACK_LENGTH, float(DECKS[3]["y"]), gold, dark)
+	_build_neon_arch(TRACK_LENGTH, float(DECKS[6]["y"]), gold, dark)
+	_build_checkered_finish()
+
+func _build_checkered_finish() -> void:
+	var white := StandardMaterial3D.new()
+	white.albedo_color = Color(0.96, 0.97, 1.0)
+	white.roughness = 0.45
+	var black := StandardMaterial3D.new()
+	black.albedo_color = Color(0.04, 0.04, 0.06)
+	black.roughness = 0.5
+	var y := float(DECKS[6]["y"]) + 0.06
+	var cols := 10
+	var rows := 8
+	var cell_lat := (ROAD_HALF_WIDTH * 2.0 - 1.2) / float(cols)
+	var cell_s := 3.2
+	var s0 := TRACK_LENGTH - 4.0
+	for r in range(rows):
+		for c in range(cols):
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(cell_lat * 0.98, 0.05, cell_s * 0.98)
+			mi.mesh = bm
+			mi.material_override = white if ((r + c) % 2 == 0) else black
+			var s := s0 + (float(r) + 0.5) * cell_s
+			var lat := -ROAD_HALF_WIDTH + 0.6 + (float(c) + 0.5) * cell_lat
+			mi.position = world_pos_on_track(s, lat, y)
+			mi.rotation.y = atan2(-get_center_dx_ds(s), 1.0)
+			add_child(mi)
 
 func _build_clouds_and_mountains() -> void:
 	# Soft alpha-blended wispy clouds catching warm sunset light
@@ -586,3 +650,37 @@ func _commit_mesh(st: SurfaceTool, mat: Material) -> void:
 	mi.mesh = st.commit()
 	mi.material_override = mat
 	add_child(mi)
+
+func _build_guardrail_posts() -> void:
+	var post_mat := StandardMaterial3D.new()
+	post_mat.albedo_color = Color(0.18, 0.22, 0.32)
+	post_mat.metallic = 0.82
+	post_mat.roughness = 0.28
+	var beam_mat := StandardMaterial3D.new()
+	beam_mat.albedo_color = Color(0.22, 0.26, 0.36)
+	beam_mat.metallic = 0.78
+	beam_mat.roughness = 0.26
+
+	for deck in DECKS:
+		var s := float(deck["s_start"]) + 8.0
+		var s_end := float(deck["s_end"]) - 4.0
+		while s < s_end:
+			var y := get_deck_y(deck, s)
+			for side: float in [-1.0, 1.0]:
+				var post := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = Vector3(0.28, 1.35, 0.28)
+				post.mesh = bm
+				post.material_override = post_mat
+				post.position = world_pos_on_track(s, side * 10.95, y + 0.68)
+				add_child(post)
+
+				var beam := MeshInstance3D.new()
+				var bb := BoxMesh.new()
+				bb.size = Vector3(0.22, 0.34, 16.0)
+				beam.mesh = bb
+				beam.material_override = beam_mat
+				beam.position = world_pos_on_track(s + 8.0, side * 10.95, y + 0.95)
+				beam.rotation.y = atan2(-get_center_dx_ds(s), 1.0)
+				add_child(beam)
+			s += 18.0

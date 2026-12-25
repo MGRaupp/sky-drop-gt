@@ -10,36 +10,49 @@ var ai_skill: float = 1.0
 var ai_lane_target: float = 0.0
 var ai_lane_timer: float = 0.0
 var dot_color: Color = Color(0.1, 0.9, 1.0)
+var rubber_target_s: float = 0.0
 
 var visual: CarVisual
 var track: TrackBuilder
 var sfx: SfxManager
 
-# Driving state
+# World-space driving state. Heading is NOT locked to the track spline.
+var pos_x: float = 0.0
+var pos_z: float = 0.0
+var heading_yaw: float = 0.0
+var vel_yaw: float = 0.0
 var s: float = 0.0
 var lateral: float = 0.0
-var y: float = 120.0
+var y: float = 180.0
 var speed_mps: float = 0.0
 var vy: float = 0.0
 var steer_val: float = 0.0
 var pitch: float = 0.0
+var body_roll: float = 0.0
+var drift_kick: float = 0.0
 var airborne: bool = false
 var air_time: float = 0.0
 var current_deck_id: int = 0
 var susp_offset: float = 0.0
 var susp_vel: float = 0.0
+var wall_contact: bool = false
+var wall_hits: int = 0
+var grind_time: float = 0.0
+var respawned: bool = false
+var respawn_lock: float = 0.0
+var _was_wall: bool = false
 
-# Gameplay state
-var nitro: float = 48.0 # 0..100
+var nitro: float = 48.0
 var nitro_active: bool = false
 var diamonds_collected: int = 0
 var finished: bool = false
 var finish_time: float = 0.0
 var gear: int = 1
 var is_drifting: bool = false
-var _last_pad_idx: int = -1
 var _pad_cooldown: float = 0.0
 var _jump_boost_awarded: bool = false
+
+var spark_root: Node3D
 
 func setup(p_track: TrackBuilder, p_sfx: SfxManager, p_car_id: String, p_is_player: bool, p_name: String, p_dot_color: Color, p_paint: Color = Color(-1, -1, -1)) -> void:
 	track = p_track
@@ -47,38 +60,79 @@ func setup(p_track: TrackBuilder, p_sfx: SfxManager, p_car_id: String, p_is_play
 	is_player = p_is_player
 	racer_name = p_name
 	dot_color = p_dot_color
-
 	if visual != null:
 		visual.queue_free()
 	visual = CarVisual.new()
 	add_child(visual)
 	visual.setup(p_car_id, p_paint)
+	_build_sparks()
 
-func reset_to_start(start_s: float, start_lat: float) -> void:
+func _build_sparks() -> void:
+	if spark_root != null:
+		return
+	spark_root = Node3D.new()
+	add_child(spark_root)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.78, 0.22)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.62, 0.12)
+	mat.emission_energy_multiplier = 2.4
+	for i in range(6):
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.08, 0.08, 0.42)
+		mi.mesh = bm
+		mi.material_override = mat
+		mi.position = Vector3(0.0, 0.35, 0.4 + float(i) * 0.12)
+		spark_root.add_child(mi)
+	spark_root.visible = false
+
+func _forward(yaw: float) -> Vector3:
+	return Vector3(-sin(yaw), 0.0, -cos(yaw))
+
+func _place_from_track(start_s: float, start_lat: float) -> void:
 	s = start_s
 	lateral = start_lat
-	var sample := track.sample_deck(s, 130.0)
-	y = float(sample["y"])
-	current_deck_id = int(sample["deck_id"])
-	speed_mps = 14.0 if is_player else 12.0
+	var pos := track.world_pos_on_track(s, lateral, 0.0)
+	pos_x = pos.x
+	pos_z = pos.z
+	var sample := track.project_world(pos_x, pos_z, 280.0)
+	heading_yaw = float(sample["track_yaw"])
+	vel_yaw = heading_yaw
+	y = float(sample["y"]) if bool(sample["has_deck"]) else 180.0
+	current_deck_id = int(sample["deck_id"]) if bool(sample["has_deck"]) else 0
+	s = float(sample["s"])
+	lateral = float(sample["lateral"])
+
+func reset_to_start(start_s: float, start_lat: float) -> void:
+	_place_from_track(start_s, start_lat)
+	speed_mps = 16.0 if is_player else 15.0
 	vy = 0.0
 	steer_val = 0.0
 	pitch = 0.0
+	body_roll = 0.0
+	drift_kick = 0.0
 	airborne = false
 	air_time = 0.0
 	susp_offset = 0.0
 	susp_vel = 0.0
-	nitro = 52.0 if is_player else 40.0
+	wall_contact = false
+	wall_hits = 0
+	grind_time = 0.0
+	respawned = false
+	respawn_lock = 0.0
+	_was_wall = false
+	nitro = 52.0 if is_player else 46.0
 	nitro_active = false
 	diamonds_collected = 0
 	finished = false
 	finish_time = 0.0
 	gear = 1
 	is_drifting = false
-	_last_pad_idx = -1
 	_pad_cooldown = 0.0
 	_jump_boost_awarded = false
-	_apply_transform(sample, 0.0)
+	_apply_transform(0.0)
 
 func set_car_model(car_id: String) -> void:
 	if visual != null:
@@ -90,142 +144,260 @@ func get_mph() -> float:
 func get_progress() -> float:
 	return clampf(s / TrackBuilder.TRACK_LENGTH, 0.0, 1.0)
 
+func _respawn_on_deck() -> void:
+	var rec := track.project_world(pos_x, pos_z, 280.0)
+	if not bool(rec["has_deck"]):
+		var probe := float(rec["s"])
+		for i in range(48):
+			probe += 14.0
+			var trial := track.sample_deck(probe, 280.0)
+			if bool(trial["has_deck"]):
+				rec = trial
+				rec["s"] = probe
+				break
+	var rs := float(rec["s"]) if rec.has("s") else s
+	var pos := track.world_pos_on_track(rs, 0.0, 0.0)
+	pos_x = pos.x
+	pos_z = pos.z
+	var placed := track.project_world(pos_x, pos_z, 280.0)
+	s = float(placed["s"])
+	lateral = 0.0
+	if bool(placed["has_deck"]):
+		y = float(placed["y"])
+		current_deck_id = int(placed["deck_id"])
+		heading_yaw = float(placed["track_yaw"])
+	else:
+		y = 12.0
+		current_deck_id = 6
+	vel_yaw = heading_yaw
+	vy = 0.0
+	airborne = false
+	pitch = 0.0
+	speed_mps = 28.0
+	respawn_lock = 1.5
+	respawned = true
+
 func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: bool, race_time: float) -> void:
 	if track == null:
 		return
 
 	_pad_cooldown = maxf(0.0, _pad_cooldown - dt)
+	respawn_lock = maxf(0.0, respawn_lock - dt)
 
 	var steer_cmd := input_steer
 	var want_nitro := input_nitro
 	var braking := input_brake
 
+	var proj := track.project_world(pos_x, pos_z, y + 2.0)
+	s = float(proj["s"])
+	lateral = float(proj["lateral"])
+	var track_yaw := float(proj["track_yaw"])
+
 	if not is_player:
+		# AI steers itself toward the racing line. Player heading is never auto-aligned.
 		ai_lane_timer -= dt
 		if ai_lane_timer <= 0.0:
-			ai_lane_timer = randf_range(1.6, 3.4)
-			ai_lane_target = randf_range(-5.8, 5.8)
+			ai_lane_timer = randf_range(1.8, 3.6)
+			ai_lane_target = randf_range(-4.2, 4.2)
+		var ahead := track.sample_deck(s + 55.0, y + 4.0)
+		var aim_yaw := float(ahead["yaw"]) if bool(ahead["has_deck"]) else track_yaw
+		var heading_err := wrapf(aim_yaw - heading_yaw, -PI, PI)
 		var lat_err := ai_lane_target - lateral
-		steer_cmd = clampf(lat_err * 0.35, -1.0, 1.0)
-		want_nitro = (nitro > 68.0) or (nitro_active and nitro > 22.0)
+		steer_cmd = clampf(heading_err * 3.6 + lat_err * 0.22, -1.0, 1.0)
+		if absf(lateral) > 6.2:
+			steer_cmd = clampf(steer_cmd - signf(lateral) * 0.85, -1.0, 1.0)
+		want_nitro = (nitro > 55.0) or (nitro_active and nitro > 18.0)
 		braking = false
+		# Gentle rubber-band: stay in the pack, but never slow down just because a wall-grinding player is behind.
+		var gap := rubber_target_s - s
+		if gap > 90.0:
+			ai_skill = lerpf(ai_skill, 1.08, 0.04)
+		elif gap < -160.0:
+			ai_skill = lerpf(ai_skill, 0.94, 0.03)
+		else:
+			ai_skill = lerpf(ai_skill, 1.0, 0.03)
 
-	# Smooth responsive steering
-	steer_val = lerpf(steer_val, clampf(steer_cmd, -1.0, 1.0), minf(1.0, dt * 13.0))
+	steer_val = lerpf(steer_val, clampf(steer_cmd, -1.0, 1.0), minf(1.0, dt * 10.0))
 
-	# Nitro activation & smooth ramp-up (cruise ~195 MPH, Nitro ~318 MPH)
-	if want_nitro and nitro > 1.5 and not finished:
+	if want_nitro and nitro > 1.5 and not finished and respawn_lock <= 0.0:
 		nitro_active = true
-		nitro = maxf(0.0, nitro - 22.0 * dt)
+		nitro = maxf(0.0, nitro - 18.0 * dt)
 	else:
 		nitro_active = false
 
-	var base_top_mps := (89.0 if is_player else 82.0 * ai_skill) # ~199 MPH cruise
-	var nitro_top_mps := (143.0 if is_player else 128.0 * ai_skill) # ~320 MPH Nitro
-	var target_mps := nitro_top_mps if nitro_active else base_top_mps
+	var base_top := (108.0 if is_player else 104.0 * ai_skill)
+	var nitro_top := (142.0 if is_player else 132.0 * ai_skill)
+	var target_mps := nitro_top if nitro_active else base_top
 	if finished:
-		target_mps = 32.0
+		target_mps = 0.0
 		nitro_active = false
 	elif braking:
-		target_mps = 35.0
+		target_mps = 32.0
+	elif respawn_lock > 0.0:
+		target_mps = 26.0
 
-	# Carry full launch speed while airborne (no speed drop off ramps!)
 	if not airborne:
-		var accel := 58.0 if nitro_active else (34.0 if speed_mps < target_mps else 22.0)
-		if braking:
-			accel = 65.0
+		var accel := 54.0 if nitro_active else (36.0 if speed_mps < target_mps else 24.0)
+		if braking or finished:
+			accel = 52.0
 		speed_mps = move_toward(speed_mps, target_mps, accel * dt)
-	else:
-		if nitro_active:
-			speed_mps = move_toward(speed_mps, nitro_top_mps, 30.0 * dt)
+	elif nitro_active:
+		speed_mps = move_toward(speed_mps, nitro_top, 26.0 * dt)
 
-	# Lateral movement (crisp grip even at 300+ MPH, subtle control mid-air)
-	var lat_speed := 15.8 if not airborne else 9.5
-	lateral += steer_val * lat_speed * dt
+	# Real yaw steering. The nose turns with input; releasing steering does not snap heading back to the spline.
+	var speed_factor := clampf(speed_mps / 70.0, 0.25, 1.15)
+	var turn_rate := 1.15 if not airborne else 0.72
+	if finished:
+		steer_val = 0.0
+	heading_yaw += steer_val * turn_rate * speed_factor * dt
+	if not is_player:
+		# AI heading assist: rivals drive the course. Player heading is never pulled toward the spline.
+		var assist := track.sample_deck(s + 48.0, y + 4.0)
+		var assist_yaw := float(assist["yaw"]) if bool(assist["has_deck"]) else track_yaw
+		heading_yaw = lerp_angle(heading_yaw, assist_yaw, minf(1.0, dt * 3.4))
+		if absf(lateral) > 1.0:
+			heading_yaw += clampf(-lateral * 0.045, -0.35, 0.35) * dt * 8.0
 
-	# Solid guardrail alignment: exact boundary at ±CAR_MAX_LATERAL (zero clipping/floating)
-	if lateral < -TrackBuilder.CAR_MAX_LATERAL:
-		lateral = -TrackBuilder.CAR_MAX_LATERAL
-		speed_mps *= (1.0 - 0.12 * dt)
-	elif lateral > TrackBuilder.CAR_MAX_LATERAL:
-		lateral = TrackBuilder.CAR_MAX_LATERAL
-		speed_mps *= (1.0 - 0.12 * dt)
-
-	# Drift Nitro charge only when genuinely turning hard on ground
+	# Velocity follows heading with grip. Hard turns slip a little for a rear drift kick.
 	is_drifting = (not airborne) and absf(steer_val) > 0.62 and speed_mps > 48.0
+	var grip := 7.5 if not is_drifting else 3.4
+	if airborne:
+		grip = 2.2
+	vel_yaw = lerp_angle(vel_yaw, heading_yaw, minf(1.0, grip * dt))
+	var slip := wrapf(vel_yaw - heading_yaw, -PI, PI)
+	drift_kick = lerpf(drift_kick, clampf(-slip * 1.4, -0.28, 0.28) if is_drifting else 0.0, minf(1.0, dt * 6.0))
+
 	if is_drifting and not nitro_active:
 		nitro = minf(100.0, nitro + 10.5 * dt)
 
-	# Advance along track
-	var prev_deck_id := current_deck_id
-	var prev_sample := track.sample_deck(s, y)
-	s += speed_mps * dt
+	if is_player:
+		var fwd := _forward(vel_yaw)
+		pos_x += fwd.x * speed_mps * dt
+		pos_z += fwd.z * speed_mps * dt
+	else:
+		# Rivals drive the course themselves. Only the player uses free world heading.
+		lateral = move_toward(lateral, ai_lane_target, 5.5 * dt)
+		lateral = clampf(lateral, -6.5, 6.5)
+		s += speed_mps * dt
+		var ai_pos := track.world_pos_on_track(s, lateral, y)
+		pos_x = ai_pos.x
+		pos_z = ai_pos.z
+		heading_yaw = track_yaw
+		vel_yaw = track_yaw
 
-	if not finished and s >= TrackBuilder.TRACK_LENGTH:
+	proj = track.project_world(pos_x, pos_z, y + 2.0)
+	s = float(proj["s"])
+	lateral = float(proj["lateral"])
+	track_yaw = float(proj["track_yaw"])
+	var prev_deck_id := current_deck_id
+
+	# Guardrail collision only while on a deck. In the air, missing the road is a miss.
+	wall_contact = false
+	if not airborne and absf(lateral) > TrackBuilder.CAR_MAX_LATERAL:
+		wall_contact = true
+		if not _was_wall:
+			wall_hits += 1
+		grind_time += dt
+		var side := 1.0 if lateral > 0.0 else -1.0
+		var right := Vector3(1.0, 0.0, track.get_center_dx_ds(s)).normalized()
+		var overflow := absf(lateral) - TrackBuilder.CAR_MAX_LATERAL
+		pos_x -= right.x * side * overflow
+		pos_z -= right.z * side * overflow
+		lateral = side * TrackBuilder.CAR_MAX_LATERAL
+		# Deflect velocity along the rail tangent, then scrub speed hard.
+		vel_yaw = lerp_angle(vel_yaw, track_yaw, minf(1.0, dt * 3.2))
+		heading_yaw = lerp_angle(heading_yaw, track_yaw, minf(1.0, dt * 1.6))
+		speed_mps = maxf(18.0, speed_mps - 78.0 * dt)
+		speed_mps = minf(speed_mps, 46.0)
+	else:
+		grind_time = maxf(0.0, grind_time - dt * 2.0)
+	_was_wall = wall_contact
+	if spark_root != null:
+		spark_root.visible = wall_contact and not finished
+		if wall_contact:
+			spark_root.position = Vector3(signf(lateral) * 1.15, 0.2, 1.6)
+
+	if not finished and s >= TrackBuilder.TRACK_LENGTH and current_deck_id >= 6 and race_time >= 50.0 and absf(lateral) < TrackBuilder.ROAD_HALF_WIDTH:
 		finished = true
 		finish_time = race_time
+		nitro_active = false
 
-	var sample := track.sample_deck(s, y)
+	var stop_s := TrackBuilder.FINISH_DECK_END - 22.0
+	if finished and s > stop_s:
+		s = stop_s
+		var hold := track.world_pos_on_track(s, clampf(lateral, -6.0, 6.0), 0.0)
+		pos_x = hold.x
+		pos_z = hold.z
+		speed_mps = 0.0
+
+	var sample := track.project_world(pos_x, pos_z, y + 2.0)
+	s = float(sample["s"])
+	lateral = float(sample["lateral"])
 	var has_deck: bool = bool(sample["has_deck"])
 	var deck_y: float = float(sample["y"])
 	var slope: float = float(sample["slope"])
+	var on_road := has_deck and absf(lateral) <= TrackBuilder.ROAD_HALF_WIDTH + 0.4
 
 	if not airborne:
-		# Did we just launch off the end of a ramp onto a lower deck?
-		var dropped_to_lower := (not has_deck) or (int(sample["deck_id"]) != prev_deck_id and (y - deck_y) > 4.0)
-		if dropped_to_lower:
+		var left_deck := (not has_deck) or (int(sample["deck_id"]) != prev_deck_id and (y - deck_y) > 4.0)
+		var ran_off_side := has_deck and absf(lateral) > TrackBuilder.ROAD_HALF_WIDTH + 1.2 and not wall_contact
+		if left_deck:
 			airborne = true
 			air_time = 0.0
 			_jump_boost_awarded = false
-			# Launch upward from the ramp slope with punchy sky-drop arc!
-			var launch_slope := maxf(0.18, float(prev_sample["slope"]))
-			vy = clampf(speed_mps * launch_slope * 1.15, 13.0, 24.5)
+			var launch_slope := maxf(0.16, slope)
+			vy = clampf(speed_mps * launch_slope * 1.05, 12.0, 24.0)
+		elif ran_off_side:
+			airborne = true
+			air_time = 0.0
+			vy = -2.0
 		else:
 			y = deck_y
 			vy = 0.0
 			current_deck_id = int(sample["deck_id"])
-			var target_pitch := atan(slope)
-			pitch = lerpf(pitch, target_pitch, minf(1.0, dt * 12.0))
+			pitch = lerpf(pitch, atan(slope), minf(1.0, dt * 5.0))
 	else:
 		air_time += dt
 		vy -= GRAVITY * dt
 		y += vy * dt
-
-		# Reward genuine air time with Nitro charge
 		if air_time > 0.35 and not nitro_active:
-			nitro = minf(100.0, nitro + 14.0 * dt)
+			nitro = minf(100.0, nitro + 12.0 * dt)
+		var air_pitch := clampf(atan2(vy, maxf(20.0, speed_mps)), -0.32, 0.30)
+		pitch = lerpf(pitch, air_pitch, minf(1.0, dt * 3.2))
 
-		# Smooth airborne pitch arc following velocity vector
-		var air_pitch := clampf(atan2(vy, maxf(20.0, speed_mps)), -0.34, 0.32)
-		pitch = lerpf(pitch, air_pitch, minf(1.0, dt * 6.5))
-
-		# Smooth zero-bounce landing on lower deck!
-		if has_deck and y <= deck_y and vy <= 0.0:
+		if on_road and y <= deck_y + 0.15 and vy <= 0.0:
 			var impact := clampf(absf(vy) / 36.0, 0.25, 1.0)
 			y = deck_y
 			vy = 0.0
 			airborne = false
 			current_deck_id = int(sample["deck_id"])
-			# Suspension dip instead of bounce, smooth pitch recovery
-			susp_vel = -2.4 * impact
+			susp_vel = -6.4 * impact
 			if not _jump_boost_awarded and air_time > 0.55:
 				_jump_boost_awarded = true
 				nitro = minf(100.0, nitro + 16.0)
 			if is_player and sfx != null:
 				sfx.play_land(impact)
 
-		# Safety recovery if somehow below bottom deck
-		if y < -30.0:
-			var rec := track.sample_deck(s, 140.0)
-			y = float(rec["y"]) if rec["has_deck"] else 10.0
-			vy = 0.0
+		var below_now := track.sample_deck(s, 280.0)
+		var fell_past := false
+		if bool(below_now["has_deck"]):
+			fell_past = y < float(below_now["y"]) - 16.0
+		else:
+			fell_past = y < -8.0 or air_time > 6.5
+		if (fell_past or y < -30.0) and not finished:
+			_respawn_on_deck()
+
+	if finished:
+		var deck_hold := track.sample_deck(s, 80.0)
+		if bool(deck_hold["has_deck"]):
+			y = float(deck_hold["y"])
+			current_deck_id = int(deck_hold["deck_id"])
 			airborne = false
+			vy = 0.0
 
-	# Spring-damper suspension compression (smooth zero-bounce feel)
-	susp_vel += (-susp_offset * 95.0 - susp_vel * 16.0) * dt
-	susp_offset = clampf(susp_offset + susp_vel * dt, -0.32, 0.08)
+	susp_vel += (-susp_offset * 78.0 - susp_vel * 14.0) * dt
+	susp_offset = clampf(susp_offset + susp_vel * dt, -0.30, 0.06)
 
-	# Dynamic Gears 1..7 based on live MPH (shifts up/down smoothly, NEVER stuck on Gear 7)
 	var mph := get_mph()
 	if mph < 42.0: gear = 1
 	elif mph < 78.0: gear = 2
@@ -235,25 +407,29 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 	elif mph < 250.0: gear = 6
 	else: gear = 7
 
-	# Check Boost Arrow Pads
-	if not airborne and _pad_cooldown <= 0.0:
+	if not airborne and _pad_cooldown <= 0.0 and not finished:
 		for i in range(track.boost_pads.size()):
-			var p := track.boost_pads[i]
-			if int(p["deck_id"]) == current_deck_id and absf(s - float(p["s"])) < 6.0 and absf(lateral - float(p["lat"])) < 2.8:
+			var p: Dictionary = track.boost_pads[i]
+			var pad_pos: Vector3 = p["pos"]
+			var dx := pos_x - pad_pos.x
+			var dz := pos_z - pad_pos.z
+			if int(p["deck_id"]) == current_deck_id and Vector2(dx, dz).length() < 4.6:
 				_pad_cooldown = 0.9
 				nitro = minf(100.0, nitro + 26.0)
-				speed_mps = minf(148.0, speed_mps + 16.0)
+				speed_mps = minf(150.0, speed_mps + 14.0)
 				if is_player and sfx != null:
 					sfx.play_pad()
 				break
 
-	# Check Collectible 3D Faceted Diamonds (player collects tokens/coins, NOT infinite Nitro)
 	if is_player:
-		var my_pos := track.world_pos_on_track(s, lateral, y + 0.9)
 		for d in track.diamonds:
 			if d["collected"]:
 				continue
-			if absf(s - float(d["s"])) < 5.2 and my_pos.distance_to(d["pos"]) < 4.2:
+			if float(d["s"]) > TrackBuilder.TRACK_LENGTH - 30.0:
+				continue
+			var dpos: Vector3 = d["pos"]
+			var dist := Vector2(pos_x - dpos.x, pos_z - dpos.z).length()
+			if dist < 4.0 and absf(y - dpos.y) < 6.0:
 				d["collected"] = true
 				var mi: MeshInstance3D = d["mesh"]
 				if is_instance_valid(mi):
@@ -262,20 +438,23 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 				if sfx != null:
 					sfx.play_diamond()
 
-	_apply_transform(sample, dt)
+	_apply_transform(dt)
 
-func _apply_transform(sample: Dictionary, dt: float) -> void:
-	var world_pos := track.world_pos_on_track(s, lateral, y)
-	global_position = world_pos
-	var yaw := float(sample["yaw"]) - steer_val * 0.14
-	global_rotation = Vector3(pitch, yaw, 0.0)
+func _apply_transform(dt: float) -> void:
+	global_position = Vector3(pos_x, y, pos_z)
+	var visual_yaw := heading_yaw + drift_kick
+	global_rotation = Vector3(pitch, visual_yaw, 0.0)
 
-	# Compute ground drop-shadow projection onto deck below
-	var below := track.sample_deck(s, y + 0.5)
+	var below := track.sample_deck(s, y + 1.0)
 	var has_g: bool = bool(below["has_deck"])
 	var g_y: float = float(below["y"]) if has_g else y
-	var g_pos := track.world_pos_on_track(s, lateral, g_y)
+	var g_pos := Vector3(pos_x, g_y, pos_z)
 	var h_above := maxf(0.0, y - g_y)
 
+	var roll_target := -steer_val * 0.16
+	body_roll = lerpf(body_roll, roll_target, minf(1.0, dt * 7.0))
+
 	if visual != null:
-		visual.update_visuals(dt, speed_mps, steer_val, nitro_active, false, susp_offset, g_pos, Vector3.UP, h_above, has_g)
+		visual.update_visuals(dt, speed_mps, steer_val, nitro_active, finished, susp_offset, g_pos, Vector3.UP, h_above, has_g)
+		if visual.body_pivot != null:
+			visual.body_pivot.rotation.z = body_roll

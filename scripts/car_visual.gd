@@ -319,6 +319,9 @@ func _build_drop_shadow() -> void:
 	shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shadow_mat.albedo_texture = tex
 	shadow_mat.albedo_color = Color(1, 1, 1, 0.85)
+	shadow_mat.no_depth_test = false
+	shadow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	shadow_mat.render_priority = 2
 	shadow_mesh.material_override = shadow_mat
 	shadow_mesh.top_level = true
 	add_child(shadow_mesh)
@@ -357,7 +360,7 @@ func update_visuals(dt: float, speed_mps: float, steer_val: float, nitro_active:
 		shadow_mesh.visible = has_ground and height_above_ground < 55.0
 		if shadow_mesh.visible:
 			var h := maxf(0.0, height_above_ground)
-			shadow_mesh.global_position = ground_pos + ground_normal * 0.06
+			shadow_mesh.global_position = ground_pos + ground_normal * 0.08
 			shadow_mesh.global_rotation = Vector3(-PI * 0.5, global_rotation.y, 0.0)
 			var sc := clampf(1.0 - h * 0.015, 0.42, 1.0)
 			shadow_mesh.scale = Vector3(sc, sc, 1.0)

@@ -27,6 +27,7 @@ var _nitro_bg: ColorRect
 var _banner_lbl: Label
 var _banner_timer: float = 0.0
 var _progress_bar: Control
+var _prog_panel: Control
 var _player_dot: ColorRect
 var _rival_dots: Array[ColorRect] = []
 var _speed_lines: Control
@@ -38,6 +39,12 @@ var _pause_panel: Control
 var _finish_panel: Control
 var _finish_stats: Label
 var _car_buttons: Dictionary = {}
+var _top_bar: Control
+var _steer_box: Control
+var _right_box: Control
+var _start_card: Control
+var _rotate_hint: Label
+var _ui_scale: float = 1.0
 
 const CAR_LIST := [
 	["apex-gt", "APEX GT"],
@@ -98,6 +105,7 @@ func _build_speed_lines() -> void:
 
 func _build_top_bar() -> void:
 	var top := MarginContainer.new()
+	_top_bar = top
 	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top.add_theme_constant_override("margin_left", 14)
 	top.add_theme_constant_override("margin_right", 14)
@@ -132,6 +140,7 @@ func _build_top_bar() -> void:
 
 	# Center Progress Bar with live rival dots
 	var prog_panel := PanelContainer.new()
+	_prog_panel = prog_panel
 	prog_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prog_panel.custom_minimum_size = Vector2(180, 36)
 	prog_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.05, 0.07, 0.16, 0.72), Color(0.75, 0.25, 0.95, 0.65)))
@@ -195,6 +204,7 @@ func _build_top_bar() -> void:
 func _build_bottom_hud() -> void:
 	# Bottom-Left: Touch Steering Controls
 	var steer_box := HBoxContainer.new()
+	_steer_box = steer_box
 	steer_box.anchor_left = 0.0
 	steer_box.anchor_right = 0.0
 	steer_box.anchor_top = 1.0
@@ -224,6 +234,7 @@ func _build_bottom_hud() -> void:
 
 	# Bottom-Right: Speedometer + Gear + Nitro Bar + NITRO Button
 	var right_box := HBoxContainer.new()
+	_right_box = right_box
 	right_box.anchor_left = 1.0
 	right_box.anchor_right = 1.0
 	right_box.anchor_top = 1.0
@@ -302,6 +313,7 @@ func _build_start_overlay() -> void:
 	add_child(_start_panel)
 
 	var card := PanelContainer.new()
+	_start_card = card
 	card.anchor_left = 0.5
 	card.anchor_right = 0.5
 	card.anchor_top = 0.5
@@ -326,7 +338,7 @@ func _build_start_overlay() -> void:
 	vb.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "GODOT 4 | SUNSET SKYWAY | 4-DECK STUNT DROP"
+	sub.text = "GODOT 4 | SUNSET SKYWAY | 7-DECK STUNT DROP"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.45, 0.90, 1.0))
@@ -352,8 +364,8 @@ func _build_start_overlay() -> void:
 	_highlight_car_btn("apex-gt")
 
 	var go_btn := Button.new()
-	go_btn.text = "RACE NOW"
-	go_btn.custom_minimum_size = Vector2(220, 50)
+	go_btn.text = "TAP TO RACE"
+	go_btn.custom_minimum_size = Vector2(280, 64)
 	_style_button(go_btn, Color(0.05, 0.52, 0.88, 0.95), Color(0.25, 0.95, 1.0, 1.0), 22)
 	go_btn.pressed.connect(func():
 		_start_panel.visible = false
@@ -365,10 +377,28 @@ func _build_start_overlay() -> void:
 
 	var hint := Label.new()
 	hint.text = "A/D or < / > Steer  |  SPACE / NITRO Boost  |  ESC Pause"
+	vb.add_child(hint)
+
+	_rotate_hint = Label.new()
+	_rotate_hint.text = "Rotate phone sideways for full widescreen view"
+	_rotate_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rotate_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rotate_hint.add_theme_font_size_override("font_size", 42)
+	_rotate_hint.add_theme_color_override("font_color", Color(1.0, 0.92, 0.45))
+	_rotate_hint.visible = false
+	_rotate_hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_rotate_hint.anchor_left = 0.06
+	_rotate_hint.anchor_right = 0.94
+	_rotate_hint.anchor_top = 0.70
+	_rotate_hint.anchor_bottom = 0.78
+	_rotate_hint.offset_left = 0
+	_rotate_hint.offset_right = 0
+	_rotate_hint.offset_top = 0
+	_rotate_hint.offset_bottom = 0
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", Color(0.75, 0.82, 0.95))
-	vb.add_child(hint)
+	_start_panel.add_child(_rotate_hint)
 
 func _highlight_car_btn(active_id: String) -> void:
 	for cid in _car_buttons.keys():
@@ -518,3 +548,61 @@ func update_hud(dt: float, mph: float, gear: int, nitro: float, nitro_active: bo
 		_banner_timer -= dt
 		if _banner_timer <= 0.0:
 			_banner_lbl.visible = false
+
+
+func _process(_dt: float) -> void:
+	_apply_responsive_scale()
+
+func _css_viewport() -> Vector2:
+	if OS.has_feature("web"):
+		var w = JavaScriptBridge.eval("window.innerWidth")
+		var h = JavaScriptBridge.eval("window.innerHeight")
+		if (w is int or w is float) and (h is int or h is float) and float(w) > 1.0 and float(h) > 1.0:
+			return Vector2(float(w), float(h))
+	var win := DisplayServer.window_get_size()
+	return Vector2(float(win.x), float(win.y))
+
+func _apply_responsive_scale() -> void:
+	var css := _css_viewport()
+	var vp := get_viewport().get_visible_rect().size
+	if vp.x < 2.0 or vp.y < 2.0 or css.x < 2.0:
+		return
+	var screen_scale := css.x / vp.x
+	# Keep steering / nitro buttons around 62 CSS pixels tall.
+	var desired := 62.0 / maxf(1.0, 74.0 * screen_scale)
+	desired = clampf(desired, 1.0, 3.4)
+	_ui_scale = desired
+
+	if _steer_box != null:
+		_steer_box.pivot_offset = Vector2(0.0, _steer_box.size.y)
+		_steer_box.scale = Vector2(desired, desired)
+	if _right_box != null:
+		_right_box.pivot_offset = Vector2(_right_box.size.x, _right_box.size.y)
+		_right_box.scale = Vector2(desired, desired)
+	if _top_bar != null:
+		var portrait_top := css.y > css.x
+		if _prog_panel != null:
+			_prog_panel.visible = not portrait_top
+		var top_scale := 3.15 if portrait_top else clampf(desired, 1.0, 2.2)
+		_top_bar.pivot_offset = Vector2.ZERO
+		_top_bar.scale = Vector2(top_scale, top_scale)
+		# Full-width bar grows past the right edge when scaled, so shrink its layout width.
+		_top_bar.offset_right = vp.x * (1.0 / top_scale - 1.0)
+		_top_bar.position.y = 0.0
+
+	var portrait := css.y > css.x
+	if _rotate_hint != null:
+		_rotate_hint.visible = portrait and _start_panel != null and _start_panel.visible
+	if _tilt_btn != null:
+		_tilt_btn.visible = not portrait
+	if _mute_btn != null:
+		_mute_btn.visible = not portrait
+
+	if _start_card != null:
+		var card_scale := 1.0
+		if portrait:
+			# Fit the start card to the portrait width while keeping it readable.
+			var fit := (css.x * 0.92) / maxf(1.0, 540.0 * screen_scale)
+			card_scale = clampf(fit, 1.0, 2.6)
+		_start_card.pivot_offset = _start_card.size * 0.5
+		_start_card.scale = Vector2(card_scale, card_scale)
