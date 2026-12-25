@@ -501,21 +501,21 @@ func _build_stunt_cluster() -> void:
 	_root.add_child(_stunt_cluster)
 
 	_barrel_btn = Button.new()
-	_barrel_btn.text = "ROLL ↻"
+	_barrel_btn.text = "ROLL 360"
 	_barrel_btn.custom_minimum_size = Vector2(196, 62)
 	_style_button(_barrel_btn, Color(0.04, 0.56, 0.76, 0.96), Color(0.24, 0.98, 1.0), 19, 16)
 	_barrel_btn.pressed.connect(func(): stunt_requested.emit("barrel_roll"))
 	_stunt_cluster.add_child(_barrel_btn)
 
 	_front_btn = Button.new()
-	_front_btn.text = "FRONT FLIP ⤴"
+	_front_btn.text = "FRONT FLIP"
 	_front_btn.custom_minimum_size = Vector2(196, 62)
 	_style_button(_front_btn, Color(0.92, 0.38, 0.04, 0.96), Color(1.0, 0.84, 0.22), 19, 16)
 	_front_btn.pressed.connect(func(): stunt_requested.emit("front_flip"))
 	_stunt_cluster.add_child(_front_btn)
 
 	_back_btn = Button.new()
-	_back_btn.text = "BACKFLIP ⤵"
+	_back_btn.text = "BACKFLIP"
 	_back_btn.custom_minimum_size = Vector2(196, 62)
 	_style_button(_back_btn, Color(0.56, 0.14, 0.88, 0.96), Color(0.92, 0.54, 1.0), 19, 16)
 	_back_btn.pressed.connect(func(): stunt_requested.emit("backflip"))
