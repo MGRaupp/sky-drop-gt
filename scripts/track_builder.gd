@@ -19,6 +19,7 @@ const DECKS := [
 ]
 
 var boost_pads: Array[Dictionary] = []
+var boost_rings: Array[Dictionary] = []
 var diamonds: Array[Dictionary] = []
 var _diamond_meshes: Array[MeshInstance3D] = []
 var _diamond_time: float = 0.0
@@ -28,6 +29,8 @@ func _ready() -> void:
 	_build_all_decks()
 	_build_boost_pads()
 	_build_guardrail_posts()
+	_build_boost_rings()
+	_build_banked_ramps()
 	_build_diamonds()
 	_build_finish_portal()
 	_build_clouds_and_mountains()
@@ -49,6 +52,11 @@ func reset_collectibles() -> void:
 		var mi: MeshInstance3D = d["mesh"]
 		if is_instance_valid(mi):
 			mi.visible = true
+	for ring in boost_rings:
+		ring["collected"] = false
+		var rm: Node3D = ring["mesh"]
+		if is_instance_valid(rm):
+			rm.visible = true
 
 # Smooth sweeping horizontal centerline X(s); straightens gently through jump zones
 func get_center_x(s: float) -> float:
@@ -292,14 +300,22 @@ func _build_all_decks() -> void:
 			_add_quad(st_under, r0, r0 + drop, r1 + drop, r1)
 
 			# Continuous solid metallic guardrails at ±10.65m .. ±11.2m (height 1.15m)
-			var rl_in0 := world_pos_on_track(sa, -10.65, ya)
-			var rl_in1 := world_pos_on_track(sb, -10.65, yb)
-			var rl_up := Vector3(0, 1.15, 0)
+			var rl_in0 := world_pos_on_track(sa, -10.45, ya)
+			var rl_in1 := world_pos_on_track(sb, -10.45, yb)
+			var rl_out0 := world_pos_on_track(sa, -11.35, ya)
+			var rl_out1 := world_pos_on_track(sb, -11.35, yb)
+			var rl_up := Vector3(0, 1.35, 0)
 			_add_quad(st_rail_l, rl_in0, rl_in0 + rl_up, rl_in1 + rl_up, rl_in1)
+			_add_quad(st_rail_l, rl_out0 + rl_up, rl_out0, rl_out1, rl_out1 + rl_up)
+			_add_quad(st_rail_l, rl_in0 + rl_up, rl_out0 + rl_up, rl_out1 + rl_up, rl_in1 + rl_up)
 
-			var rr_in0 := world_pos_on_track(sa, 10.65, ya)
-			var rr_in1 := world_pos_on_track(sb, 10.65, yb)
+			var rr_in0 := world_pos_on_track(sa, 10.45, ya)
+			var rr_in1 := world_pos_on_track(sb, 10.45, yb)
+			var rr_out0 := world_pos_on_track(sa, 11.35, ya)
+			var rr_out1 := world_pos_on_track(sb, 11.35, yb)
 			_add_quad(st_rail_r, rr_in0 + rl_up, rr_in0, rr_in1, rr_in1 + rl_up)
+			_add_quad(st_rail_r, rr_out0, rr_out0 + rl_up, rr_out1 + rl_up, rr_out1)
+			_add_quad(st_rail_r, rr_out0 + rl_up, rr_in0 + rl_up, rr_in1 + rl_up, rr_out1 + rl_up)
 
 			# Glowing neon light strips along top of both guardrails
 			var nl_a := world_pos_on_track(sa, -10.60, ya + 0.92)
@@ -684,3 +700,58 @@ func _build_guardrail_posts() -> void:
 				beam.rotation.y = atan2(-get_center_dx_ds(s), 1.0)
 				add_child(beam)
 			s += 18.0
+
+func _build_boost_rings() -> void:
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.albedo_color = Color(0.25, 0.95, 1.0)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0.15, 0.85, 1.0)
+	ring_mat.emission_energy_multiplier = 2.8
+	var spots := [
+		[1915.0, 198.0],
+		[3815.0, 164.0],
+		[5715.0, 130.0],
+		[7615.0, 96.0],
+		[9515.0, 62.0],
+		[11415.0, 30.0],
+	]
+	for spot in spots:
+		var s: float = spot[0]
+		var yy: float = spot[1]
+		var ring := MeshInstance3D.new()
+		var torus := TorusMesh.new()
+		torus.inner_radius = 4.4
+		torus.outer_radius = 5.3
+		ring.mesh = torus
+		ring.material_override = ring_mat
+		ring.position = world_pos_on_track(s, 0.0, yy)
+		ring.rotation.x = PI * 0.5
+		ring.rotation.y = atan2(-get_center_dx_ds(s), 1.0)
+		add_child(ring)
+		boost_rings.append({"s": s, "pos": ring.position, "mesh": ring, "collected": false})
+
+func _build_banked_ramps() -> void:
+	var ramp_mat := StandardMaterial3D.new()
+	ramp_mat.albedo_color = Color(0.95, 0.42, 0.12)
+	ramp_mat.metallic = 0.35
+	ramp_mat.roughness = 0.4
+	ramp_mat.emission_enabled = true
+	ramp_mat.emission = Color(0.9, 0.28, 0.05)
+	ramp_mat.emission_energy_multiplier = 0.45
+	var spots := [620.0, 2500.0, 4400.0, 6300.0, 8200.0, 10100.0, 12100.0]
+	for s in spots:
+		var deck_y := 12.0
+		for deck in DECKS:
+			if s >= float(deck["s_start"]) and s <= float(deck["s_end"]):
+				deck_y = get_deck_y(deck, s)
+		for side: float in [-1.0, 1.0]:
+			var ramp := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(3.4, 0.28, 16.0)
+			ramp.mesh = bm
+			ramp.material_override = ramp_mat
+			ramp.position = world_pos_on_track(s, side * 7.4, deck_y + 0.55)
+			ramp.rotation.y = atan2(-get_center_dx_ds(s), 1.0)
+			ramp.rotation.z = side * 0.38
+			add_child(ramp)

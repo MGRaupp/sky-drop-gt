@@ -16,10 +16,12 @@ var tilt_enabled: bool = false
 var _was_airborne: bool = false
 var _cam_pitch_extra: float = 0.0
 var _cam_look: Vector3 = Vector3.ZERO
+var _cam_yaw: float = 0.0
+var _shake_t: float = 0.0
 var _debug_accum: float = 0.0
 var _boot_msec: int = 0
 var _finish_cam: float = 0.0
-const BUILD_STAMP := "2026-12-25-heading-2min"
+const BUILD_STAMP := "2026-12-25-hero-cam-jet"
 
 func _ready() -> void:
 	sfx = SfxManager.new()
@@ -29,8 +31,8 @@ func _ready() -> void:
 	add_child(track)
 
 	camera = Camera3D.new()
-	camera.fov = 68.0
-	camera.near = 0.35
+	camera.fov = 65.0
+	camera.near = 0.12
 	camera.far = 2200.0
 	add_child(camera)
 	camera.current = true
@@ -188,38 +190,42 @@ func _process(dt: float) -> void:
 	_push_web_debug(cdt)
 
 func _update_camera(dt: float) -> void:
-	var yaw := player.heading_yaw
-	var back_dir := Vector3(sin(yaw), 0.0, cos(yaw))
+	var blended := lerp_angle(player.cam_track_yaw, player.vel_yaw, 0.38)
+	if _cam_look == Vector3.ZERO and dt >= 0.9:
+		_cam_yaw = blended
+	var yaw_follow := 1.0 - exp(-2.2 * maxf(dt, 0.0001))
+	if dt >= 0.9:
+		_cam_yaw = blended
+	else:
+		_cam_yaw = lerp_angle(_cam_yaw, blended, yaw_follow)
+	var back_dir := Vector3(sin(_cam_yaw), 0.0, cos(_cam_yaw))
 
 	var target_extra := 1.0 if player.airborne else 0.0
-	var damp_air := 1.0 - exp(-2.6 * maxf(dt, 0.0001))
+	var damp_air := 1.0 - exp(-2.2 * maxf(dt, 0.0001))
 	_cam_pitch_extra = lerpf(_cam_pitch_extra, target_extra, damp_air)
 
-	var dist := 8.2 + (1.2 if player.nitro_active else 0.0) + _cam_pitch_extra * 2.0
-	var height := 3.05 + _cam_pitch_extra * 3.4
+	var dist := 4.7 + _cam_pitch_extra * 0.3
+	var height := 2.25 + _cam_pitch_extra * 0.35
 	var target_cam_pos := player.global_position + back_dir * dist + Vector3(0, height, 0)
 
-	var follow := 1.0 - exp(-6.0 * maxf(dt, 0.0001))
-	if dt >= 0.9:
-		camera.global_position = target_cam_pos
-	else:
-		camera.global_position = camera.global_position.lerp(target_cam_pos, follow)
+	camera.global_position = target_cam_pos
 
-	var look_down_y := -9.0 * _cam_pitch_extra
-	var look_target := player.global_position - back_dir * (16.0 + _cam_pitch_extra * 12.0) + Vector3(0, 1.25 + look_down_y, 0)
-	if _cam_look == Vector3.ZERO:
-		_cam_look = look_target
-	var look_damp := 1.0 - exp(-4.2 * maxf(dt, 0.0001))
-	_cam_look = _cam_look.lerp(look_target, look_damp)
+	if player.nitro_active and not player.finished:
+		_shake_t += dt * 28.0
+		camera.global_position += Vector3(sin(_shake_t) * 0.035, cos(_shake_t * 1.3) * 0.025, 0.0)
+
+	var look_down_y := -1.1 * _cam_pitch_extra
+	var look_target := player.global_position - back_dir * (14.0 + _cam_pitch_extra * 6.0) + Vector3(0, 1.05 + look_down_y, 0)
+	_cam_look = look_target
 	camera.look_at(_cam_look, Vector3.UP)
 
 	if player.finished:
 		_finish_cam = lerpf(_finish_cam, 1.0, 1.0 - exp(-2.2 * maxf(dt, 0.0001)))
-		var finish_cam_pos := player.global_position + back_dir * 9.6 + Vector3(0, 3.5, 0)
+		var finish_cam_pos := player.global_position + back_dir * 6.4 + Vector3(0, 2.4, 0)
 		camera.global_position = camera.global_position.lerp(finish_cam_pos, 1.0 - exp(-2.8 * maxf(dt, 0.0001)))
-		camera.look_at(player.global_position + Vector3(0, 1.1, 0), Vector3.UP)
+		camera.look_at(player.global_position + Vector3(0, 1.0, 0), Vector3.UP)
 
-	var target_fov := 84.0 if player.nitro_active else (73.0 if player.airborne else 68.0)
+	var target_fov := 82.0 if player.nitro_active else (70.0 if player.airborne else 65.0)
 	if player.finished:
 		target_fov = 62.0
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-4.5 * maxf(dt, 0.0001)))
@@ -235,7 +241,7 @@ func _push_web_debug(dt: float) -> void:
 	if _debug_accum < 0.08:
 		return
 	_debug_accum = 0.0
-	var js := "window.skyDropDebug = {ready:true,started:%s,paused:%s,finished:%s,mph:%.1f,gear:%d,nitro:%.1f,nitroActive:%s,airborne:%s,deckId:%d,s:%.1f,y:%.1f,lateral:%.2f,diamonds:%d,carId:'%s',progress:%.3f,fov:%.1f,fps:%d,raceTime:%.2f,speed:%.1f,trackLen:%.0f,build:'%s',respawned:%s,heading:%.3f,roll:%.3f,wallHits:%d,wall:%s,rank:%d,steer:%.2f,susp:%.3f,rivalS:[%.1f,%.1f,%.1f],rivalMph:[%.1f,%.1f,%.1f],rivalWall:[%d,%d,%d]};" % [
+	var js := "window.skyDropDebug = {ready:true,started:%s,paused:%s,finished:%s,mph:%.1f,gear:%d,nitro:%.1f,nitroActive:%s,airborne:%s,deckId:%d,s:%.1f,y:%.1f,lateral:%.2f,diamonds:%d,carId:'%s',progress:%.3f,fov:%.1f,fps:%d,raceTime:%.2f,speed:%.1f,trackLen:%.0f,build:'%s',respawned:%s,heading:%.3f,roll:%.3f,wallHits:%d,wall:%s,rank:%d,steer:%.2f,susp:%.3f,rivalS:[%.1f,%.1f,%.1f],rivalMph:[%.1f,%.1f,%.1f],rivalWall:[%d,%d,%d],camYaw:%.3f,airBoost:%s,rings:%d,camDist:%.2f,camBehind:%.2f};" % [
 		"true" if started else "false",
 		"true" if paused else "false",
 		"true" if player.finished else "false",
@@ -268,6 +274,11 @@ func _push_web_debug(dt: float) -> void:
 		rivals[0].s, rivals[1].s, rivals[2].s,
 		rivals[0].get_mph(), rivals[1].get_mph(), rivals[2].get_mph(),
 		rivals[0].wall_hits, rivals[1].wall_hits, rivals[2].wall_hits,
+		_cam_yaw,
+		"true" if player.air_boost else "false",
+		player.ring_hits,
+		camera.global_position.distance_to(player.global_position),
+		(camera.global_position - player.global_position).dot(Vector3(sin(player.heading_yaw), 0.0, cos(player.heading_yaw))),
 	]
 	JavaScriptBridge.eval(js)
 

@@ -21,6 +21,9 @@ var pos_x: float = 0.0
 var pos_z: float = 0.0
 var heading_yaw: float = 0.0
 var vel_yaw: float = 0.0
+var cam_track_yaw: float = 0.0
+var ring_hits: int = 0
+var air_boost: bool = false
 var s: float = 0.0
 var lateral: float = 0.0
 var y: float = 180.0
@@ -217,13 +220,22 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 		else:
 			ai_skill = lerpf(ai_skill, 1.0, 0.03)
 
-	steer_val = lerpf(steer_val, clampf(steer_cmd, -1.0, 1.0), minf(1.0, dt * 10.0))
+	if is_player:
+		var target_steer := clampf(steer_cmd, -1.0, 1.0)
+		var ramp_rate := 3.3
+		if absf(target_steer) < 0.04:
+			ramp_rate = 5.2
+		steer_val = move_toward(steer_val, target_steer, ramp_rate * dt)
+	else:
+		steer_val = lerpf(steer_val, clampf(steer_cmd, -1.0, 1.0), minf(1.0, dt * 10.0))
 
 	if want_nitro and nitro > 1.5 and not finished and respawn_lock <= 0.0:
 		nitro_active = true
 		nitro = maxf(0.0, nitro - 18.0 * dt)
 	else:
 		nitro_active = false
+	if not airborne or not nitro_active:
+		air_boost = false
 
 	var base_top := (108.0 if is_player else 104.0 * ai_skill)
 	var nitro_top := (142.0 if is_player else 132.0 * ai_skill)
@@ -240,13 +252,19 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 		var accel := 54.0 if nitro_active else (36.0 if speed_mps < target_mps else 24.0)
 		if braking or finished:
 			accel = 52.0
+		if _was_wall and speed_mps < target_mps:
+			accel = 0.0
 		speed_mps = move_toward(speed_mps, target_mps, accel * dt)
 	elif nitro_active:
-		speed_mps = move_toward(speed_mps, nitro_top, 26.0 * dt)
+		speed_mps = move_toward(speed_mps, nitro_top + 10.0, 34.0 * dt)
+		vy += 8.0 * dt
+		air_boost = true
 
 	# Real yaw steering. The nose turns with input; releasing steering does not snap heading back to the spline.
 	var speed_factor := clampf(speed_mps / 70.0, 0.25, 1.15)
-	var turn_rate := 1.15 if not airborne else 0.72
+	var mph_now := speed_mps * MPS_TO_MPH
+	var high_speed := clampf((mph_now - 180.0) / 120.0, 0.0, 1.0)
+	var turn_rate := (0.78 if not airborne else 0.80) * lerpf(1.0, 0.48, high_speed)
 	if finished:
 		steer_val = 0.0
 	heading_yaw += steer_val * turn_rate * speed_factor * dt
@@ -289,6 +307,7 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 	s = float(proj["s"])
 	lateral = float(proj["lateral"])
 	track_yaw = float(proj["track_yaw"])
+	cam_track_yaw = track_yaw
 	var prev_deck_id := current_deck_id
 
 	# Guardrail collision only while on a deck. In the air, missing the road is a miss.
@@ -305,10 +324,11 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 		pos_z -= right.z * side * overflow
 		lateral = side * TrackBuilder.CAR_MAX_LATERAL
 		# Deflect velocity along the rail tangent, then scrub speed hard.
-		vel_yaw = lerp_angle(vel_yaw, track_yaw, minf(1.0, dt * 3.2))
-		heading_yaw = lerp_angle(heading_yaw, track_yaw, minf(1.0, dt * 1.6))
-		speed_mps = maxf(18.0, speed_mps - 78.0 * dt)
-		speed_mps = minf(speed_mps, 46.0)
+		vel_yaw = lerp_angle(vel_yaw, track_yaw, minf(1.0, dt * 7.0))
+		if absf(steer_val) < 0.12:
+			heading_yaw = lerp_angle(heading_yaw, track_yaw, minf(1.0, dt * 0.7))
+		speed_mps *= pow(0.78, dt)
+		speed_mps = maxf(speed_mps, 16.0)
 	else:
 		grind_time = maxf(0.0, grind_time - dt * 2.0)
 	_was_wall = wall_contact
@@ -438,6 +458,24 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 				if sfx != null:
 					sfx.play_diamond()
 
+	if is_player and airborne:
+		for ring in track.boost_rings:
+			if bool(ring["collected"]):
+				continue
+			var rpos: Vector3 = ring["pos"]
+			var rd := Vector2(pos_x - rpos.x, pos_z - rpos.z).length()
+			var near_s := absf(s - float(ring["s"])) < 22.0 and absf(lateral) < 8.5
+			if (rd < 9.0 and absf(y - rpos.y) < 14.0) or near_s:
+				ring["collected"] = true
+				var rmi: Node3D = ring["mesh"]
+				if is_instance_valid(rmi):
+					rmi.visible = false
+				ring_hits += 1
+				nitro = minf(100.0, nitro + 34.0)
+				speed_mps = minf(156.0, speed_mps + 16.0)
+				if sfx != null:
+					sfx.play_diamond()
+
 	_apply_transform(dt)
 
 func _apply_transform(dt: float) -> void:
@@ -451,7 +489,9 @@ func _apply_transform(dt: float) -> void:
 	var g_pos := Vector3(pos_x, g_y, pos_z)
 	var h_above := maxf(0.0, y - g_y)
 
-	var roll_target := -steer_val * 0.16
+	var roll_target := -steer_val * (0.22 if airborne else 0.16)
+	if airborne and nitro_active:
+		pitch = lerpf(pitch, 0.12, minf(1.0, dt * 2.4))
 	body_roll = lerpf(body_roll, roll_target, minf(1.0, dt * 7.0))
 
 	if visual != null:

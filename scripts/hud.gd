@@ -571,6 +571,9 @@ func _apply_responsive_scale() -> void:
 	# Keep steering / nitro buttons around 62 CSS pixels tall.
 	var desired := 62.0 / maxf(1.0, 74.0 * screen_scale)
 	desired = clampf(desired, 1.0, 3.4)
+	if css.y > css.x:
+		# Portrait is narrow. Keep the left steer buttons clear of the speed panel.
+		desired = minf(desired, 1.85)
 	_ui_scale = desired
 
 	if _steer_box != null:
