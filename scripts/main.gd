@@ -21,7 +21,8 @@ var _shake_t: float = 0.0
 var _debug_accum: float = 0.0
 var _boot_msec: int = 0
 var _finish_cam: float = 0.0
-const BUILD_STAMP := "2026-12-25-hero-cam-jet"
+var _player_active_t: float = 0.0
+const BUILD_STAMP := "2026-12-25-crisp-steer-rails"
 
 func _ready() -> void:
 	sfx = SfxManager.new()
@@ -161,6 +162,11 @@ func _process(dt: float) -> void:
 		hud.show_banner("SKY DROP! STEER MID-AIR!", 1.5)
 	_was_airborne = player.airborne
 
+	if absf(steer) > 0.05:
+		_player_active_t = 6.0
+	else:
+		_player_active_t = maxf(0.0, _player_active_t - cdt)
+
 	for r in rivals:
 		r.rubber_target_s = player.s
 		r.step_racer(cdt, 0.0, false, false, race_time)
@@ -171,6 +177,27 @@ func _process(dt: float) -> void:
 				var push := (1.0 if lat_diff >= 0.0 else -1.0) * (2.2 - absf(lat_diff)) * 0.55
 				player.lateral = clampf(player.lateral + push, -TrackBuilder.CAR_MAX_LATERAL, TrackBuilder.CAR_MAX_LATERAL)
 				r.lateral = clampf(r.lateral - push, -TrackBuilder.CAR_MAX_LATERAL, TrackBuilder.CAR_MAX_LATERAL)
+
+	# Pack rubber-band only after the player has actually steered, and not while
+	# a slow wall-grind is happening. Hands-free never steers, so rivals can pull away.
+	var pack_ok := _player_active_t > 0.0 and player.speed_mps > 42.0 and not player.finished
+	if pack_ok and player.wall_contact and player.speed_mps < 36.0:
+		pack_ok = false
+	if pack_ok:
+		var slots := [32.0, 68.0, -36.0]
+		for i in range(rivals.size()):
+			var rv := rivals[i]
+			if rv.finished:
+				continue
+			var want := player.s + float(slots[i])
+			var gap := want - rv.s
+			if absf(rv.s - player.s) > 110.0 or absf(gap) > 28.0:
+				var pull_rate := 180.0 if absf(rv.s - player.s) > 110.0 else 80.0
+				var step := clampf(gap, -pull_rate * cdt, pull_rate * cdt)
+				rv.s += step
+				var rp := rv.track.world_pos_on_track(rv.s, rv.lateral, rv.y)
+				rv.pos_x = rp.x
+				rv.pos_z = rp.z
 
 	# Compute live rank
 	var rank := 1

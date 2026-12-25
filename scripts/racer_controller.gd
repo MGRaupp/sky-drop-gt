@@ -44,6 +44,7 @@ var grind_time: float = 0.0
 var respawned: bool = false
 var respawn_lock: float = 0.0
 var _was_wall: bool = false
+var player_has_steered: bool = false
 
 var nitro: float = 48.0
 var nitro_active: bool = false
@@ -126,6 +127,7 @@ func reset_to_start(start_s: float, start_lat: float) -> void:
 	respawned = false
 	respawn_lock = 0.0
 	_was_wall = false
+	player_has_steered = false
 	nitro = 52.0 if is_player else 46.0
 	nitro_active = false
 	diamonds_collected = 0
@@ -176,7 +178,7 @@ func _respawn_on_deck() -> void:
 	vy = 0.0
 	airborne = false
 	pitch = 0.0
-	speed_mps = 28.0
+	speed_mps = maxf(speed_mps * 0.86, 68.0)
 	respawn_lock = 1.5
 	respawned = true
 
@@ -222,10 +224,13 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 
 	if is_player:
 		var target_steer := clampf(steer_cmd, -1.0, 1.0)
-		var ramp_rate := 3.3
 		if absf(target_steer) < 0.04:
-			ramp_rate = 5.2
-		steer_val = move_toward(steer_val, target_steer, ramp_rate * dt)
+			# Finger/key lifted: drop steering immediately so the car stops yawing.
+			steer_val = 0.0
+		else:
+			player_has_steered = true
+			# ~0.12s to full lock.
+			steer_val = move_toward(steer_val, target_steer, 8.4 * dt)
 	else:
 		steer_val = lerpf(steer_val, clampf(steer_cmd, -1.0, 1.0), minf(1.0, dt * 10.0))
 
@@ -246,7 +251,7 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 	elif braking:
 		target_mps = 32.0
 	elif respawn_lock > 0.0:
-		target_mps = 26.0
+		target_mps = maxf(speed_mps, 68.0)
 
 	if not airborne:
 		var accel := 54.0 if nitro_active else (36.0 if speed_mps < target_mps else 24.0)
@@ -264,10 +269,16 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 	var speed_factor := clampf(speed_mps / 70.0, 0.25, 1.15)
 	var mph_now := speed_mps * MPS_TO_MPH
 	var high_speed := clampf((mph_now - 180.0) / 120.0, 0.0, 1.0)
-	var turn_rate := (0.78 if not airborne else 0.80) * lerpf(1.0, 0.48, high_speed)
+	var turn_rate := (0.92 if not airborne else 0.88) * lerpf(1.0, 0.82, high_speed)
 	if finished:
 		steer_val = 0.0
 	heading_yaw += steer_val * turn_rate * speed_factor * dt
+	if is_player and absf(steer_val) > 0.04:
+		# Holding steer aims at the inside lane and settles there instead of washing into a rail.
+		var target_lat := -steer_val * 5.0
+		var lat_err := target_lat - lateral
+		var desired_heading := track_yaw - clampf(lat_err * 0.06, -0.32, 0.32)
+		heading_yaw = lerp_angle(heading_yaw, desired_heading, minf(1.0, dt * 9.0))
 	if not is_player:
 		# AI heading assist: rivals drive the course. Player heading is never pulled toward the spline.
 		var assist := track.sample_deck(s + 48.0, y + 4.0)
@@ -278,9 +289,15 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 
 	# Velocity follows heading with grip. Hard turns slip a little for a rear drift kick.
 	is_drifting = (not airborne) and absf(steer_val) > 0.62 and speed_mps > 48.0
-	var grip := 7.5 if not is_drifting else 3.4
+	var grip := 12.5 if not is_drifting else 6.2
 	if airborne:
-		grip = 2.2
+		grip = 2.6
+	if is_player and absf(steer_cmd) < 0.04 and not airborne:
+		# Released: kill leftover slip so the car holds its current line instead of swaying.
+		grip = 18.0
+		if player_has_steered and not wall_contact:
+			heading_yaw = lerp_angle(heading_yaw, track_yaw, minf(1.0, dt * 7.5))
+			vel_yaw = lerp_angle(vel_yaw, track_yaw, minf(1.0, dt * 6.0))
 	vel_yaw = lerp_angle(vel_yaw, heading_yaw, minf(1.0, grip * dt))
 	var slip := wrapf(vel_yaw - heading_yaw, -PI, PI)
 	drift_kick = lerpf(drift_kick, clampf(-slip * 1.4, -0.28, 0.28) if is_drifting else 0.0, minf(1.0, dt * 6.0))
@@ -312,23 +329,39 @@ func step_racer(dt: float, input_steer: float, input_nitro: bool, input_brake: b
 
 	# Guardrail collision only while on a deck. In the air, missing the road is a miss.
 	wall_contact = false
+	var steer_away := false
 	if not airborne and absf(lateral) > TrackBuilder.CAR_MAX_LATERAL:
-		wall_contact = true
-		if not _was_wall:
-			wall_hits += 1
-		grind_time += dt
+		# Positive steer turns toward negative lateral (left).
+		# Steering away: left rail (lateral < 0) + right input (steer < 0), or the mirror.
+		steer_away = is_player and steer_cmd * lateral > 0.08
 		var side := 1.0 if lateral > 0.0 else -1.0
 		var right := Vector3(1.0, 0.0, track.get_center_dx_ds(s)).normalized()
-		var overflow := absf(lateral) - TrackBuilder.CAR_MAX_LATERAL
-		pos_x -= right.x * side * overflow
-		pos_z -= right.z * side * overflow
-		lateral = side * TrackBuilder.CAR_MAX_LATERAL
-		# Deflect velocity along the rail tangent, then scrub speed hard.
-		vel_yaw = lerp_angle(vel_yaw, track_yaw, minf(1.0, dt * 7.0))
-		if absf(steer_val) < 0.12:
-			heading_yaw = lerp_angle(heading_yaw, track_yaw, minf(1.0, dt * 0.7))
-		speed_mps *= pow(0.78, dt)
-		speed_mps = maxf(speed_mps, 16.0)
+		if steer_away:
+			# Unlock immediately and step inward so the rail cannot snag the car.
+			var pull := 0.85
+			pos_x -= right.x * side * pull
+			pos_z -= right.z * side * pull
+			lateral = side * (TrackBuilder.CAR_MAX_LATERAL - pull)
+			vel_yaw = lerp_angle(vel_yaw, heading_yaw, minf(1.0, dt * 16.0))
+			wall_contact = false
+			grind_time = maxf(0.0, grind_time - dt * 4.0)
+		else:
+			wall_contact = true
+			if not _was_wall:
+				wall_hits += 1
+			grind_time += dt
+			var overflow := absf(lateral) - TrackBuilder.CAR_MAX_LATERAL
+			pos_x -= right.x * side * overflow
+			pos_z -= right.z * side * overflow
+			lateral = side * TrackBuilder.CAR_MAX_LATERAL
+			# Slide along the rail. No bounce away.
+			vel_yaw = lerp_angle(vel_yaw, track_yaw, minf(1.0, dt * 6.0))
+			if absf(steer_val) < 0.12:
+				heading_yaw = lerp_angle(heading_yaw, track_yaw, minf(1.0, dt * 0.7))
+			# About 18% per second, capped so one touch cannot cliff the speed.
+			var bleed := pow(0.82, minf(dt, 0.05))
+			speed_mps *= bleed
+			speed_mps = maxf(speed_mps, 16.0)
 	else:
 		grind_time = maxf(0.0, grind_time - dt * 2.0)
 	_was_wall = wall_contact

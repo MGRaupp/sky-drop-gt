@@ -228,7 +228,7 @@ func _build_all_decks() -> void:
 	underside_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var rail_metal_mat := StandardMaterial3D.new()
-	rail_metal_mat.albedo_color = Color(0.14, 0.17, 0.25)
+	rail_metal_mat.albedo_color = Color(0.38, 0.42, 0.50)
 	rail_metal_mat.metallic = 0.75
 	rail_metal_mat.roughness = 0.30
 
@@ -299,33 +299,42 @@ func _build_all_decks() -> void:
 			_add_quad(st_under, l0 + drop, l0, l1, l1 + drop)
 			_add_quad(st_under, r0, r0 + drop, r1 + drop, r1)
 
-			# Continuous solid metallic guardrails at ±10.65m .. ±11.2m (height 1.15m)
-			var rl_in0 := world_pos_on_track(sa, -10.45, ya)
-			var rl_in1 := world_pos_on_track(sb, -10.45, yb)
-			var rl_out0 := world_pos_on_track(sa, -11.35, ya)
-			var rl_out1 := world_pos_on_track(sb, -11.35, yb)
-			var rl_up := Vector3(0, 1.35, 0)
-			_add_quad(st_rail_l, rl_in0, rl_in0 + rl_up, rl_in1 + rl_up, rl_in1)
-			_add_quad(st_rail_l, rl_out0 + rl_up, rl_out0, rl_out1, rl_out1 + rl_up)
-			_add_quad(st_rail_l, rl_in0 + rl_up, rl_out0 + rl_up, rl_out1 + rl_up, rl_in1 + rl_up)
+			# Raised 3D guardrail beam, sitting about 1.1 m above the deck, open underneath.
+			var beam_lo := Vector3(0, 0.62, 0)
+			var beam_hi := Vector3(0, 1.12, 0)
+			var rl_in0 := world_pos_on_track(sa, -10.55, ya)
+			var rl_in1 := world_pos_on_track(sb, -10.55, yb)
+			var rl_out0 := world_pos_on_track(sa, -11.25, ya)
+			var rl_out1 := world_pos_on_track(sb, -11.25, yb)
+			_add_quad(st_rail_l, rl_in0 + beam_lo, rl_in0 + beam_hi, rl_in1 + beam_hi, rl_in1 + beam_lo)
+			_add_quad(st_rail_l, rl_out0 + beam_hi, rl_out0 + beam_lo, rl_out1 + beam_lo, rl_out1 + beam_hi)
+			_add_quad(st_rail_l, rl_in0 + beam_hi, rl_out0 + beam_hi, rl_out1 + beam_hi, rl_in1 + beam_hi)
+			_add_quad(st_rail_l, rl_out0 + beam_lo, rl_in0 + beam_lo, rl_in1 + beam_lo, rl_out1 + beam_lo)
 
-			var rr_in0 := world_pos_on_track(sa, 10.45, ya)
-			var rr_in1 := world_pos_on_track(sb, 10.45, yb)
-			var rr_out0 := world_pos_on_track(sa, 11.35, ya)
-			var rr_out1 := world_pos_on_track(sb, 11.35, yb)
-			_add_quad(st_rail_r, rr_in0 + rl_up, rr_in0, rr_in1, rr_in1 + rl_up)
-			_add_quad(st_rail_r, rr_out0, rr_out0 + rl_up, rr_out1 + rl_up, rr_out1)
-			_add_quad(st_rail_r, rr_out0 + rl_up, rr_in0 + rl_up, rr_in1 + rl_up, rr_out1 + rl_up)
+			var rr_in0 := world_pos_on_track(sa, 10.55, ya)
+			var rr_in1 := world_pos_on_track(sb, 10.55, yb)
+			var rr_out0 := world_pos_on_track(sa, 11.25, ya)
+			var rr_out1 := world_pos_on_track(sb, 11.25, yb)
+			_add_quad(st_rail_r, rr_in0 + beam_hi, rr_in0 + beam_lo, rr_in1 + beam_lo, rr_in1 + beam_hi)
+			_add_quad(st_rail_r, rr_out0 + beam_lo, rr_out0 + beam_hi, rr_out1 + beam_hi, rr_out1 + beam_lo)
+			_add_quad(st_rail_r, rr_out0 + beam_hi, rr_in0 + beam_hi, rr_in1 + beam_hi, rr_out1 + beam_hi)
+			_add_quad(st_rail_r, rr_in0 + beam_lo, rr_out0 + beam_lo, rr_out1 + beam_lo, rr_in1 + beam_lo)
 
-			# Glowing neon light strips along top of both guardrails
-			var nl_a := world_pos_on_track(sa, -10.60, ya + 0.92)
-			var nl_b := world_pos_on_track(sb, -10.60, yb + 0.92)
-			var nh := Vector3(0, 0.24, 0)
-			_add_quad(st_neon_l, nl_a, nl_a + nh, nl_b + nh, nl_b)
+			# Neon top strip and mid strip on the inner face of each raised beam.
+			var nh := Vector3(0, 0.10, 0)
+			var nl_top_a := world_pos_on_track(sa, -10.50, ya + 1.12)
+			var nl_top_b := world_pos_on_track(sb, -10.50, yb + 1.12)
+			var nl_mid_a := world_pos_on_track(sa, -10.50, ya + 0.78)
+			var nl_mid_b := world_pos_on_track(sb, -10.50, yb + 0.78)
+			_add_quad(st_neon_l, nl_top_a, nl_top_a + nh, nl_top_b + nh, nl_top_b)
+			_add_quad(st_neon_l, nl_mid_a, nl_mid_a + nh, nl_mid_b + nh, nl_mid_b)
 
-			var nr_a := world_pos_on_track(sa, 10.60, ya + 0.92)
-			var nr_b := world_pos_on_track(sb, 10.60, yb + 0.92)
-			_add_quad(st_neon_r, nr_a + nh, nr_a, nr_b, nr_b + nh)
+			var nr_top_a := world_pos_on_track(sa, 10.50, ya + 1.12)
+			var nr_top_b := world_pos_on_track(sb, 10.50, yb + 1.12)
+			var nr_mid_a := world_pos_on_track(sa, 10.50, ya + 0.78)
+			var nr_mid_b := world_pos_on_track(sb, 10.50, yb + 0.78)
+			_add_quad(st_neon_r, nr_top_a + nh, nr_top_a, nr_top_b, nr_top_b + nh)
+			_add_quad(st_neon_r, nr_mid_a + nh, nr_mid_a, nr_mid_b, nr_mid_b + nh)
 
 			# Crisp white dashed lane markers (every other segment)
 			if i % 2 == 0:
@@ -685,21 +694,12 @@ func _build_guardrail_posts() -> void:
 			for side: float in [-1.0, 1.0]:
 				var post := MeshInstance3D.new()
 				var bm := BoxMesh.new()
-				bm.size = Vector3(0.28, 1.35, 0.28)
+				bm.size = Vector3(0.26, 1.12, 0.26)
 				post.mesh = bm
 				post.material_override = post_mat
-				post.position = world_pos_on_track(s, side * 10.95, y + 0.68)
+				post.position = world_pos_on_track(s, side * 10.90, y + 0.56)
 				add_child(post)
-
-				var beam := MeshInstance3D.new()
-				var bb := BoxMesh.new()
-				bb.size = Vector3(0.22, 0.34, 16.0)
-				beam.mesh = bb
-				beam.material_override = beam_mat
-				beam.position = world_pos_on_track(s + 8.0, side * 10.95, y + 0.95)
-				beam.rotation.y = atan2(-get_center_dx_ds(s), 1.0)
-				add_child(beam)
-			s += 18.0
+			s += 14.0
 
 func _build_boost_rings() -> void:
 	var ring_mat := StandardMaterial3D.new()
