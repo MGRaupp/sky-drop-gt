@@ -84,6 +84,7 @@ var boost_pads: Array[Dictionary] = []
 var boost_rings: Array[Dictionary] = []
 var loop_entries: Array[Dictionary] = []
 var jump_entries: Array[Dictionary] = []
+var split_deck_zones: Array[Dictionary] = []
 var first_curve_frame: int = 20
 
 var _content_root: Node3D
@@ -122,6 +123,7 @@ func build_track(p_track_id: int, p_reverse: bool) -> void:
 	boost_rings.clear()
 	loop_entries.clear()
 	jump_entries.clear()
+	split_deck_zones.clear()
 	_ring_time = 0.0
 
 	_content_root = Node3D.new()
@@ -644,7 +646,7 @@ func _build_road_and_collision(cfg: Dictionary) -> void:
 	# Jolt 3D StaticBody3D for road surfaces (Layer 1)
 	_add_static_trimesh(road_col_tris, "TrackRoadCollider", 0.04, 0.02, true)
 	# Jolt 3D StaticBody3D for smooth low-friction guardrails (Layer 1)
-	_add_static_trimesh(wall_col_tris, "TrackWallCollider", 0.05, 0.04, true)
+	_add_static_trimesh(wall_col_tris, "TrackWallCollider", 0.02, 0.05, true)
 
 func _build_split_decks(cfg: Dictionary) -> void:
 	var split_decks: Array = cfg["splits"]
@@ -665,15 +667,26 @@ func _build_split_decks(cfg: Dictionary) -> void:
 		var side := 1.0 if ((int(d_idx) + track_id) % 2 == 0) else -1.0
 		if reverse_mode:
 			side = -side
-		var start_k := int(d_frames.size() * 0.56)
-		var end_k := mini(d_frames.size() - 18, start_k + 62)
-		if end_k - start_k < 25:
+		var start_k := int(d_frames.size() * 0.50)
+		var end_k := mini(d_frames.size() - 18, start_k + 74)
+		if end_k - start_k < 30:
 			continue
 
-		var lat_in := 2.4 * side
-		var lat_out := 10.6 * side
+		var lat_in := 2.6 * side
+		var lat_out := 10.8 * side
 		var lat_a := minf(lat_in, lat_out)
 		var lat_b := maxf(lat_in, lat_out)
+		var mid_fi := d_frames[(start_k + end_k) >> 1]
+		# High overhead clearance (13.5m flat span) so lower road & chase camera NEVER snag underneath!
+		var bridge_h := 13.5
+		split_deck_zones.append({
+			"deck_id": int(d_idx),
+			"start_frame": d_frames[start_k],
+			"mid_frame": mid_fi,
+			"end_frame": d_frames[end_k],
+			"lat_center": (lat_a + lat_b) * 0.5,
+			"clearance_h": bridge_h,
+		})
 
 		for k in range(start_k, end_k):
 			var i0 := d_frames[k]
@@ -682,11 +695,11 @@ func _build_split_decks(cfg: Dictionary) -> void:
 			var f1 := frames[i1]
 			var t0 := float(k - start_k) / float(end_k - start_k)
 			var t1 := float(k + 1 - start_k) / float(end_k - start_k)
-			var lift0 := 4.4 * sin(clampf(t0, 0.0, 1.0) * PI)
-			var lift1 := 4.4 * sin(clampf(t1, 0.0, 1.0) * PI)
-			# Smooth ramp-up over first 20% and ramp-down over last 20%
-			lift0 = 4.5 * minf(1.0, minf(t0 * 5.0, (1.0 - t0) * 5.0))
-			lift1 = 4.5 * minf(1.0, minf(t1 * 5.0, (1.0 - t1) * 5.0))
+			# Smooth long entry/exit ramps (24% each end), full 13.5m high overhead deck in middle 52%
+			var r0_f := smoothstep(0.0, 0.24, t0) * smoothstep(0.0, 0.24, 1.0 - t0)
+			var r1_f := smoothstep(0.0, 0.24, t1) * smoothstep(0.0, 0.24, 1.0 - t1)
+			var lift0 := bridge_h * r0_f
+			var lift1 := bridge_h * r1_f
 
 			var p0: Vector3 = f0["pos"] + f0["up"] * lift0
 			var p1: Vector3 = f1["pos"] + f1["up"] * lift1

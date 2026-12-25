@@ -23,6 +23,7 @@ var car_id: String = "apex-gt"
 var steer_input: float = 0.0
 var nitro_input: bool = false
 var brake_input: bool = false
+var rev_input: bool = false
 var input_enabled: bool = false
 
 # Upgrades
@@ -49,7 +50,11 @@ var finish_time: float = 0.0
 var rank: int = 1
 var speed_mps: float = 0.0
 var speed_mph: float = 0.0
+var signed_mph: float = 0.0
 var gear: int = 1
+var stuck_timer: float = 0.0
+var auto_unstick_count: int = 0
+var max_slip_deg: float = 0.0
 
 # Track progress (strictly monotonic projection)
 var frame_idx: int = 0
@@ -142,10 +147,25 @@ func setup(
 
 	if collision_shape == null:
 		collision_shape = CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = Vector3(2.15, 1.02, 4.72)
-		collision_shape.shape = box
-		collision_shape.position = Vector3(0.0, 0.74, 0.0)
+		var hull := ConvexPolygonShape3D.new()
+		var hw := 1.05
+		var nw := 0.62 # Tapered boat-nose/tail bevel prevents corner wedging on guardrails!
+		var hl := 2.34
+		var bl := 1.65
+		var y0 := 0.24
+		var y1 := 1.24
+		hull.points = PackedVector3Array([
+			Vector3(-nw, y0, -hl), Vector3(nw, y0, -hl),
+			Vector3(hw, y0, -bl),  Vector3(hw, y0, bl),
+			Vector3(nw, y0, hl),   Vector3(-nw, y0, hl),
+			Vector3(-hw, y0, bl),  Vector3(-hw, y0, -bl),
+			Vector3(-nw, y1, -hl), Vector3(nw, y1, -hl),
+			Vector3(hw, y1, -bl),  Vector3(hw, y1, bl),
+			Vector3(nw, y1, hl),   Vector3(-nw, y1, hl),
+			Vector3(-hw, y1, bl),  Vector3(-hw, y1, -bl),
+		])
+		collision_shape.shape = hull
+		collision_shape.position = Vector3.ZERO
 		add_child(collision_shape)
 
 	if visual == null:
@@ -198,7 +218,11 @@ func reset_to_start(start_s: float, start_lat: float) -> void:
 	finish_time = 0.0
 	speed_mps = 0.0
 	speed_mph = 0.0
+	signed_mph = 0.0
 	gear = 1
+	stuck_timer = 0.0
+	auto_unstick_count = 0
+	max_slip_deg = 0.0
 	respawn_timer = 0.0
 	upside_down_timer = 0.0
 	loop_inverted_seen = false
@@ -223,6 +247,7 @@ func reset_to_start(start_s: float, start_lat: float) -> void:
 	steer_input = 0.0
 	nitro_input = false
 	brake_input = false
+	rev_input = false
 
 func teleport_to_frame(fi: int, launch_speed_mps: float = 98.0, lat: float = 0.0) -> void:
 	var idx := clampi(fi, 0, track.frames.size() - 1)
@@ -460,18 +485,17 @@ func step_physics(dt: float, all_racers: Array) -> void:
 	var v_fwd := linear_velocity.dot(fwd)
 	var v_lat := linear_velocity.dot(right)
 	speed_mps = linear_velocity.length()
-	speed_mph = speed_mps * 2.23694
-	gear = clampi(int(speed_mph / 44.0) + 1, 1, 6)
+	signed_mph = v_fwd * 2.23694
+	speed_mph = absf(signed_mph) if (rev_input and v_fwd < -0.5) else (speed_mps * 2.23694)
+	gear = 0 if (rev_input and v_fwd < -0.8) else clampi(int(speed_mph / 44.0) + 1, 1, 6)
 
 	if grounded:
 		var surf_n := _ground_normal if hit_count >= 1 else up
 		# World gravity + strong track-surface-normal aerodynamic downforce!
 		var on_steep_or_loop := in_loop or surf_n.y < 0.88
 		if on_steep_or_loop and speed_mps > 36.0:
-			# Cancel gravity pulling car off loop ceiling + apply strong centripetal adhesion along -surf_n!
 			var down_accel := 46.0 + speed_mps * 0.92
 			apply_central_force(-surf_n * (mass * down_accel))
-			# Project velocity cleanly onto loop tangent plane so car doesn't bounce off 5-deg facets
 			var vn_out := linear_velocity.dot(surf_n)
 			if vn_out > 0.0:
 				linear_velocity -= surf_n * (vn_out * minf(1.0, dt * 18.0))
@@ -480,29 +504,76 @@ func step_physics(dt: float, all_racers: Array) -> void:
 			var down_flat := 14.0 + speed_mps * 0.32
 			apply_central_force(-surf_n * (mass * down_flat))
 
-		# Forward engine thrust along car forward vector (projected onto track plane)
+		# Forward engine thrust OR real REV reverse gear (-35 MPH = -15.65 m/s)!
 		var drive_fwd := (fwd - surf_n * fwd.dot(surf_n)).normalized()
 		var accel_k := 95.0 if using_surge else (52.0 if using_nitro else 36.0)
-		if brake_input and not finished:
+		if rev_input and not finished:
+			var rev_target := -15.65 # -35 MPH reverse!
+			if v_fwd > 2.0:
+				apply_central_force(-drive_fwd * (mass * 55.0))
+			elif v_fwd > rev_target:
+				apply_central_force(-drive_fwd * (mass * 28.0))
+			else:
+				apply_central_force(drive_fwd * ((rev_target - v_fwd) * 3.0 * mass))
+		elif brake_input and not finished:
 			apply_central_force(-drive_fwd * (mass * 42.0))
 		elif v_fwd < target_spd:
 			var diff := target_spd - v_fwd
 			var f_drive := minf(diff * 2.6, accel_k) * mass
 			apply_central_force(drive_fwd * f_drive)
 		else:
-			# Smooth aerodynamic drag above target speed
 			var over := v_fwd - target_spd
 			apply_central_force(-drive_fwd * (over * 1.1 * mass))
 
-		# Minimum loop speed assist if entering loop so physics climbs cleanly
-		if in_loop and v_fwd < 78.0 and not brake_input:
+		if in_loop and v_fwd < 78.0 and not brake_input and not rev_input:
 			apply_central_force(drive_fwd * (mass * 45.0))
 
-		# ZERO AUTO-STEERING ON CURVES! Steering yaw rate is 100% steer_input driven!
-		var steer_eff := steer_input
-		var turn_rate := (1.58 + upgrade_grip_bonus) * (0.65 if in_loop else 1.0)
-		var spd_fac := clampf(speed_mps / 24.0, 0.22, 1.0)
-		var target_yaw := -steer_eff * turn_rate * spd_fac
+		# Progressive steering deadzone (0.08) + cubic/quadratic curve + speed-sensitive yaw reduction > 150 MPH!
+		# Still ZERO curve autopilot: steer_input == 0 -> steer_eff == 0!
+		var raw_s := clampf(steer_input, -1.0, 1.0)
+		var steer_eff := 0.0
+		if absf(raw_s) > 0.08:
+			var u := (absf(raw_s) - 0.08) / 0.92
+			steer_eff = signf(raw_s) * (0.45 * u * u + 0.55 * u * u * u)
+
+		# Speed-sensitive turn rate: crisp at mid-speed, progressively tamer above 150 MPH (67 m/s)
+		var hi_spd_tame := lerpf(1.0, 0.46, clampf((speed_mps - 67.0) / 58.0, 0.0, 1.0))
+		var base_turn := (1.12 + upgrade_grip_bonus * 0.45) * hi_spd_tame * (0.55 if in_loop else 1.0)
+		var low_spd_fac := clampf(speed_mps / 18.0, 0.25, 1.0)
+		var rev_sign := -1.0 if (rev_input and v_fwd < -0.5) else 1.0
+		var target_yaw := -steer_eff * base_turn * low_spd_fac * rev_sign
+
+		# Self-aligning tire torque + soft slip-angle clamp (~32 deg max controlled drift — ZERO 90-deg spinouts!)
+		var slip_rad := 0.0
+		if speed_mps > 14.0 and v_fwd > 4.0:
+			slip_rad = atan2(v_lat, maxf(4.0, v_fwd))
+			var slip_deg := rad_to_deg(absf(slip_rad))
+			if slip_deg > max_slip_deg:
+				max_slip_deg = slip_deg
+			# Gentle self-aligning restoring yaw toward velocity vector
+			target_yaw -= slip_rad * 1.45
+			# Soft slip-angle cap at 30 deg: smoothly clamp excess lateral velocity so car never spins 90 deg!
+			var max_lat_ratio := tan(deg_to_rad(28.0))
+			var max_v_lat := v_fwd * max_lat_ratio
+			if absf(v_lat) > max_v_lat:
+				var excess_lat := v_lat - signf(v_lat) * max_v_lat
+				linear_velocity -= right * (excess_lat * minf(1.0, dt * 16.0))
+				# Damp yaw rate pushing further into the spin
+				if signf(target_yaw) == -signf(v_lat):
+					target_yaw *= 0.25
+
+		# Smooth guardrail glide deflection (prevents wedging at 0 MPH on outer barriers!)
+		var hw_lim: float = float(proj["half_w"]) - 1.55
+		if absf(lateral) > hw_lim and not in_loop and not rev_input:
+			var push_in := -signf(lateral)
+			var trk_r: Vector3 = proj["right"]
+			var trk_f: Vector3 = proj["fwd"]
+			apply_central_force(trk_r * (push_in * mass * 26.0))
+			# Gently align nose along track forward tangent when scraping barrier so it glides out cleanly
+			var wall_err := fwd.cross(trk_f).dot(surf_n)
+			target_yaw += clampf(wall_err * 2.2, -1.2, 1.2)
+			if v_fwd < 28.0:
+				apply_central_force(trk_f * (mass * 24.0))
 
 		# Smooth PD alignment of car's local UP to track surface normal surf_n (preserves yaw!)
 		var align_cross := up.cross(surf_n)
@@ -513,11 +584,11 @@ func step_physics(dt: float, all_racers: Array) -> void:
 			var align_gain := 24.0 if on_steep_or_loop else 15.0
 			align_omega = (align_cross / align_sin) * (align_ang * align_gain)
 
-		angular_velocity = surf_n * target_yaw + align_omega
+		angular_velocity = angular_velocity.lerp(surf_n * target_yaw + align_omega, minf(1.0, dt * 16.0))
 
-		# Lateral tire friction + Drift-to-Charge
-		drifting = (absf(steer_eff) > 0.48 and speed_mps > 48.0 and not in_loop)
-		var grip_k := (4.6 if drifting else 8.2) + upgrade_grip_bonus * 2.2
+		# Strong lateral tire grip + controllable Drift-to-Charge
+		drifting = (absf(steer_eff) > 0.42 and speed_mps > 48.0 and not in_loop and not rev_input)
+		var grip_k := (6.8 if drifting else 11.2) + upgrade_grip_bonus * 2.4
 		apply_central_force(-right * (v_lat * grip_k * mass))
 		if drifting and not finished:
 			nitro = minf(nitro_cap, nitro + 14.0 * dt)
@@ -525,6 +596,27 @@ func step_physics(dt: float, all_racers: Array) -> void:
 			if _drift_cr_accum >= 5.0:
 				race_credits_earned += 5
 				_drift_cr_accum -= 5.0
+
+		# Safety-net Auto-Unstick: if player is stuck < 5 MPH for > 1.5s (and NOT holding REV), smoothly nudge back onto track!
+		if is_player and not finished and not rev_input and not brake_input and speed_mph < 5.0:
+			stuck_timer += dt
+			if stuck_timer >= 1.5:
+				stuck_timer = 0.0
+				auto_unstick_count += 1
+				var fr_u := track.frames[clampi(frame_idx, 0, track.frames.size() - 1)]
+				var safe_lat := clampf(lateral * 0.5, -5.0, 5.0)
+				var p_u: Vector3 = fr_u["pos"] + fr_u["right"] * safe_lat + fr_u["up"] * 0.35
+				var b_u := Basis(fr_u["right"], fr_u["up"], -fr_u["fwd"]).orthonormalized()
+				global_transform = Transform3D(b_u, p_u)
+				linear_velocity = fr_u["fwd"] * 26.0
+				angular_velocity = Vector3.ZERO
+				PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
+				PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, linear_velocity)
+				PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+				_ignore_next_step_jump = true
+				banner_event.emit("AUTO-UNSTUCK!", 0.9)
+		else:
+			stuck_timer = 0.0
 	else:
 		# REAL ROCKET LEAGUE 3D AERIAL PHYSICS!
 		drifting = false

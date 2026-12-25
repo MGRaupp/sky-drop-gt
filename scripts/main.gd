@@ -1,6 +1,6 @@
 extends Node3D
 
-const BUILD_STAMP := "2026-12-25-groundup-v3"
+const BUILD_STAMP := "2026-12-25-groundup-v3.1"
 
 var save_mgr: SaveManager
 var track: TrackBuilder
@@ -30,8 +30,11 @@ var _boot_msec: int = 0
 
 var _cam_up: Vector3 = Vector3.UP
 var _cam_fwd: Vector3 = Vector3.FORWARD
+var _cam_quat: Quaternion = Quaternion.IDENTITY
 var _cam_fov: float = 70.0
 var _cam_shake: float = 0.0
+var _max_cam_delta_deg: float = 0.0
+var _ignore_next_cam_delta: bool = true
 
 var _garage_stage: Node3D
 var _garage_car: CarVisual
@@ -51,6 +54,8 @@ var _test_steer_override_active: bool = false
 var _test_steer_val: float = 0.0
 var _test_nitro_override_active: bool = false
 var _test_nitro_val: bool = false
+var _test_rev_override_active: bool = false
+var _test_rev_val: bool = false
 
 # Keep JS callbacks alive
 var _js_callbacks: Array = []
@@ -214,13 +219,17 @@ func _reset_race(auto_start: bool) -> void:
 	_perfect_launch_used = false
 	_cam_up = Vector3.UP
 	_cam_fwd = Vector3.FORWARD
+	_cam_quat = Quaternion.IDENTITY
 	_cam_fov = 70.0
 	_cam_shake = 0.0
+	_max_cam_delta_deg = 0.0
+	_ignore_next_cam_delta = true
 	_pair_bump_cd.clear()
 	_min_car_sep = 99.0
 	_max_bump_drop_mph = 0.0
 	_test_steer_override_active = false
 	_test_nitro_override_active = false
+	_test_rev_override_active = false
 
 	track.reset_collectibles()
 	hud.reset_slider()
@@ -365,6 +374,7 @@ func _physics_process(dt: float) -> void:
 	player.steer_input = _test_steer_val if _test_steer_override_active else hud.steer_value
 	player.nitro_input = _test_nitro_val if _test_nitro_override_active else hud.nitro_held
 	player.brake_input = hud.brake_held
+	player.rev_input = _test_rev_val if _test_rev_override_active else hud.rev_held
 
 	if _perfect_launch_window > 0.0:
 		_perfect_launch_window -= dt
@@ -537,16 +547,26 @@ func _update_camera(dt: float) -> void:
 	var car_fwd := (-player.global_transform.basis.z).normalized()
 	var car_up := player.global_transform.basis.y.normalized()
 
-	# Smooth camera up-vector follows car normal inside 360 loops, stays world-UP otherwise!
-	var target_up := car_up if player.in_loop else Vector3.UP
-	_cam_up = _cam_up.lerp(target_up, minf(1.0, dt * (7.5 if player.in_loop else 5.5))).normalized()
-	_cam_fwd = _cam_fwd.lerp(car_fwd, minf(1.0, dt * 8.5)).normalized()
+	# Smoothly filter forward & up vectors (follows car surface normal through 360 loops with ZERO gimbal singularity!)
+	var target_up := car_up if (player.grounded or player.in_loop) else Vector3.UP
+	if dt >= 0.99:
+		_cam_up = target_up
+		_cam_fwd = car_fwd
+	else:
+		# Spherical-safe lerp: if nearly opposite, bias along car_fwd to avoid zero-vector cancellation
+		var up_mix := _cam_up.lerp(target_up, minf(1.0, dt * (9.0 if player.in_loop else 6.0)))
+		if up_mix.length_squared() < 0.0001:
+			up_mix = car_up
+		_cam_up = up_mix.normalized()
+		var fwd_mix := _cam_fwd.lerp(car_fwd, minf(1.0, dt * 8.5))
+		if fwd_mix.length_squared() < 0.0001:
+			fwd_mix = car_fwd
+		_cam_fwd = fwd_mix.normalized()
 
-	# Lower, tighter aggressive chase camera for intense sense of speed!
 	var surge_on := player.surge_timer > 0.0
 	var nitro_on := (player.nitro_input and player.nitro > 1.5 and player.input_enabled) or player.pad_boost_timer > 0.0
 	var dist := 6.1 if surge_on else (6.5 if nitro_on else 6.8)
-	var height := 2.05 if surge_on else (2.25 if player.in_loop else 2.20)
+	var height := 2.05 if surge_on else (2.30 if player.in_loop else 2.20)
 	var desired_pos := car_pos - _cam_fwd * dist + _cam_up * height
 
 	# Strictly prevent camera under-track dip on normal decks!
@@ -559,15 +579,35 @@ func _update_camera(dt: float) -> void:
 
 	if _cam_shake > 0.0:
 		_cam_shake = maxf(0.0, _cam_shake - dt * 1.4)
-		desired_pos += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0.0) * (_cam_shake * 0.35)
+		desired_pos += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0.0) * (_cam_shake * 0.30)
 
-	if dt >= 0.99:
-		cam.global_position = desired_pos
-	else:
-		cam.global_position = cam.global_position.lerp(desired_pos, minf(1.0, dt * 14.0))
+	var new_pos := desired_pos if dt >= 0.99 else cam.global_position.lerp(desired_pos, minf(1.0, dt * 14.0))
 
+	# ZERO look_at! Build orthonormal camera Basis via Gram-Schmidt & interpolate with Quaternion.slerp!
 	var look_target := car_pos + _cam_fwd * 12.0 + _cam_up * 1.15
-	cam.look_at(look_target, _cam_up)
+	var look_dir := (look_target - new_pos)
+	if look_dir.length_squared() < 0.001:
+		look_dir = _cam_fwd
+	var z_axis := (-look_dir).normalized()
+	var proj_up := _cam_up - z_axis * _cam_up.dot(z_axis)
+	if proj_up.length_squared() < 0.0001:
+		proj_up = cam.global_transform.basis.y
+	var y_axis := proj_up.normalized()
+	var x_axis := y_axis.cross(z_axis).normalized()
+	y_axis = z_axis.cross(x_axis).normalized()
+	var target_q := Basis(x_axis, y_axis, z_axis).orthonormalized().get_rotation_quaternion()
+
+	var prev_q := _cam_quat
+	if dt >= 0.99 or _ignore_next_cam_delta:
+		_cam_quat = target_q
+		_ignore_next_cam_delta = false
+	else:
+		_cam_quat = _cam_quat.slerp(target_q, minf(1.0, dt * (8.5 if player.in_loop else 10.0))).normalized()
+		var delta_deg := rad_to_deg(prev_q.angle_to(_cam_quat))
+		if delta_deg > _max_cam_delta_deg:
+			_max_cam_delta_deg = delta_deg
+
+	cam.global_transform = Transform3D(Basis(_cam_quat), new_pos)
 
 	# Strong dynamic FOV stretch on speed, Nitro, and Surge!
 	var target_fov := 70.0 + clampf((player.speed_mph - 140.0) / 160.0, 0.0, 1.0) * 10.0
@@ -608,12 +648,18 @@ func get_debug_state() -> Dictionary:
 		"reverse_btn_rect": hud.get_reverse_btn_css_rect(),
 		"surge_btn_rect": hud.get_surge_btn_css_rect(),
 		"fov": cam.fov,
+		"max_cam_delta_deg": _max_cam_delta_deg,
+		"hud_buttons": hud.get_hud_button_css_rects(),
+		"split_deck_zones": track.split_deck_zones,
 		"cam_y": cam.global_position.y,
 		"min_car_sep": _min_car_sep,
 		"max_bump_drop_mph": _max_bump_drop_mph,
 		"player": {
 			"pos": [player.global_position.x, player.global_position.y, player.global_position.z],
 			"mph": player.speed_mph,
+			"signed_mph": player.signed_mph,
+			"max_slip_deg": player.max_slip_deg,
+			"auto_unstick_count": player.auto_unstick_count,
 			"basis_up_y": player.global_transform.basis.y.y,
 			"grounded": player.grounded,
 			"grounded_wheels": player.grounded_wheels,
@@ -711,6 +757,8 @@ func _setup_web_debug_bridge() -> void:
 			player.nitro = 80.0
 			player.max_step_jump = 0.0
 			player.pop_back_count = 0
+			_max_cam_delta_deg = 0.0
+			_ignore_next_cam_delta = true
 			return "ok"
 		return "no_loop"
 	)
@@ -739,7 +787,23 @@ func _setup_web_debug_bridge() -> void:
 		return "ok"
 	)
 
-	_js_callbacks = [cb_state, cb_start, cb_steer, cb_nitro, cb_surge, cb_stunt, cb_garage, cb_menu, cb_tp_loop, cb_tp_jump, cb_tp_curve, cb_tp_finish, cb_reverse]
+	var cb_rev := JavaScriptBridge.create_callback(func(args):
+		if args.size() > 0 and args[0] != null:
+			_test_rev_override_active = true
+			_test_rev_val = bool(args[0])
+		else:
+			_test_rev_override_active = false
+		return "ok"
+	)
+	var cb_tp_split := JavaScriptBridge.create_callback(func(_args):
+		if track.split_deck_zones.size() > 0:
+			var z: Dictionary = track.split_deck_zones[0]
+			player.teleport_to_frame(int(z["start_frame"]) + 8, 86.0, float(z["lat_center"]))
+			_ignore_next_cam_delta = true
+			return "ok"
+		return "no_split"
+	)
+	_js_callbacks = [cb_state, cb_start, cb_steer, cb_nitro, cb_surge, cb_stunt, cb_garage, cb_menu, cb_tp_loop, cb_tp_jump, cb_tp_curve, cb_tp_finish, cb_reverse, cb_rev, cb_tp_split]
 	dbg.getState = cb_state
 	dbg.startRace = cb_start
 	dbg.setSteer = cb_steer
@@ -753,3 +817,5 @@ func _setup_web_debug_bridge() -> void:
 	dbg.tpCurve = cb_tp_curve
 	dbg.tpFinish = cb_tp_finish
 	dbg.setReverse = cb_reverse
+	dbg.setRev = cb_rev
+	dbg.tpSplit = cb_tp_split

@@ -22,6 +22,7 @@ signal garage_upgrade_requested(stat_name: String)
 var steer_value: float = 0.0
 var nitro_held: bool = false
 var brake_held: bool = false
+var rev_held: bool = false
 var tilt_enabled: bool = false
 var muted: bool = false
 
@@ -65,7 +66,9 @@ var _nitro_bar_bg: ColorRect
 var _nitro_bar_fill: ColorRect
 var _nitro_btn: Button
 var _surge_btn: Button
+var _rev_btn: Button
 var _nitro_btn_down: bool = false
+var _rev_btn_down: bool = false
 var _surge_ready_style: StyleBoxFlat
 var _surge_dim_style: StyleBoxFlat
 
@@ -148,6 +151,8 @@ func reset_slider() -> void:
 	nitro_held = false
 	_nitro_btn_down = false
 	brake_held = false
+	rev_held = false
+	_rev_btn_down = false
 
 func format_time(sec: float) -> String:
 	var s := maxf(0.0, sec)
@@ -453,56 +458,66 @@ func _build_bottom_hud() -> void:
 	surge_tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_nitro_bar_bg.add_child(surge_tick)
 
-	# Dual Boost Buttons: SURGE (Hyper-Burst >=35%) + NITRO (Hold)
+	# Big Color-Coded Driving Row: REV (Amber/Slate) + SURGE (Magenta/Orange) + NITRO (Electric Blue)
 	var boost_row := HBoxContainer.new()
-	boost_row.add_theme_constant_override("separation", 8)
+	boost_row.name = "BoostRow"
+	boost_row.add_theme_constant_override("separation", 10)
 	_right_box.add_child(boost_row)
 
-	_surge_ready_style = _make_pill_style(Color(0.86, 0.14, 0.56, 0.95), Color(1.0, 0.86, 0.24), 14, 3)
-	_surge_dim_style = _make_pill_style(Color(0.16, 0.14, 0.24, 0.72), Color(0.45, 0.36, 0.55, 0.6), 14, 2)
+	_surge_ready_style = _make_pill_style(Color(0.92, 0.18, 0.48, 0.98), Color(1.0, 0.78, 0.18), 16, 3)
+	_surge_dim_style = _make_pill_style(Color(0.18, 0.14, 0.26, 0.78), Color(0.50, 0.38, 0.62, 0.65), 16, 2)
+
+	_rev_btn = Button.new()
+	_rev_btn.text = "REV"
+	_rev_btn.custom_minimum_size = Vector2(88, 66)
+	_rev_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(_rev_btn, Color(0.32, 0.26, 0.14, 0.96), Color(1.0, 0.74, 0.22), 18, 16)
+	_rev_btn.button_down.connect(func(): _rev_btn_down = true)
+	_rev_btn.button_up.connect(func(): _rev_btn_down = false)
+	boost_row.add_child(_rev_btn)
 
 	_surge_btn = Button.new()
 	_surge_btn.text = "SURGE"
-	_surge_btn.custom_minimum_size = Vector2(102, 54)
+	_surge_btn.custom_minimum_size = Vector2(124, 66)
 	_surge_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_button(_surge_btn, Color(0.86, 0.14, 0.56, 0.95), Color(1.0, 0.86, 0.24), 16, 14)
+	_style_button(_surge_btn, Color(0.92, 0.18, 0.48, 0.98), Color(1.0, 0.78, 0.18), 18, 16)
 	_surge_btn.pressed.connect(func(): surge_requested.emit())
 	boost_row.add_child(_surge_btn)
 
 	_nitro_btn = Button.new()
 	_nitro_btn.text = "NITRO"
-	_nitro_btn.custom_minimum_size = Vector2(118, 54)
+	_nitro_btn.custom_minimum_size = Vector2(138, 66)
 	_nitro_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_button(_nitro_btn, Color(0.06, 0.52, 0.92, 0.95), Color(0.24, 0.96, 1.0), 17, 14)
+	_style_button(_nitro_btn, Color(0.05, 0.48, 0.96, 0.98), Color(0.28, 0.96, 1.0), 20, 16)
 	_nitro_btn.button_down.connect(func(): _nitro_btn_down = true)
 	_nitro_btn.button_up.connect(func(): _nitro_btn_down = false)
 	boost_row.add_child(_nitro_btn)
 
 func _build_stunt_cluster() -> void:
-	# 3 Clean Mid-Air Stunt Buttons (shown ONLY when airborne, hidden on ground & hidden in Garage!)
+	# ONLY 3 Big, Distinct, Color-Coded Airborne Stunt Buttons (shown ONLY when airborne; SURGE & REV hidden mid-air!)
 	_stunt_cluster = VBoxContainer.new()
-	_stunt_cluster.add_theme_constant_override("separation", 6)
+	_stunt_cluster.add_theme_constant_override("separation", 10)
 	_stunt_cluster.visible = false
 	_root.add_child(_stunt_cluster)
 
 	_barrel_btn = Button.new()
-	_barrel_btn.text = "BARREL ROLL"
-	_barrel_btn.custom_minimum_size = Vector2(138, 42)
-	_style_button(_barrel_btn, Color(0.10, 0.36, 0.82, 0.92), Color(0.20, 0.96, 1.0), 13, 12)
+	_barrel_btn.text = "ROLL ↻"
+	_barrel_btn.custom_minimum_size = Vector2(196, 62)
+	_style_button(_barrel_btn, Color(0.04, 0.56, 0.76, 0.96), Color(0.24, 0.98, 1.0), 19, 16)
 	_barrel_btn.pressed.connect(func(): stunt_requested.emit("barrel_roll"))
 	_stunt_cluster.add_child(_barrel_btn)
 
 	_front_btn = Button.new()
-	_front_btn.text = "FRONT FLIP"
-	_front_btn.custom_minimum_size = Vector2(138, 42)
-	_style_button(_front_btn, Color(0.68, 0.16, 0.72, 0.92), Color(1.0, 0.48, 0.96), 13, 12)
+	_front_btn.text = "FRONT FLIP ⤴"
+	_front_btn.custom_minimum_size = Vector2(196, 62)
+	_style_button(_front_btn, Color(0.92, 0.38, 0.04, 0.96), Color(1.0, 0.84, 0.22), 19, 16)
 	_front_btn.pressed.connect(func(): stunt_requested.emit("front_flip"))
 	_stunt_cluster.add_child(_front_btn)
 
 	_back_btn = Button.new()
-	_back_btn.text = "BACKFLIP"
-	_back_btn.custom_minimum_size = Vector2(138, 42)
-	_style_button(_back_btn, Color(0.86, 0.38, 0.08, 0.92), Color(1.0, 0.82, 0.24), 13, 12)
+	_back_btn.text = "BACKFLIP ⤵"
+	_back_btn.custom_minimum_size = Vector2(196, 62)
+	_style_button(_back_btn, Color(0.56, 0.14, 0.88, 0.96), Color(0.92, 0.54, 1.0), 19, 16)
 	_back_btn.pressed.connect(func(): stunt_requested.emit("backflip"))
 	_stunt_cluster.add_child(_back_btn)
 
@@ -1049,17 +1064,21 @@ func update_hud(
 	_prog_fill.anchor_right = clampf(prog_frac, 0.0, 1.0)
 	_prog_pct_lbl.text = str(int(clampf(prog_frac, 0.0, 1.0) * 100.0)) + "%"
 	_mph_lbl.text = str(int(roundf(mph))) + " MPH"
-	_gear_lbl.text = "G" + str(gear_i)
+	_gear_lbl.text = "REV" if gear_i == 0 else ("G" + str(gear_i))
+	_gear_lbl.add_theme_color_override("font_color", Color(1.0, 0.74, 0.22) if gear_i == 0 else Color(0.12, 0.92, 1.0))
 	_nitro_bar_fill.anchor_right = clampf(nitro_val / maxf(1.0, nitro_cap), 0.0, 1.0)
 	_nitro_bar_fill.color = Color(1.0, 0.36, 0.88) if surge_active else (Color(0.24, 0.98, 1.0) if nitro_val >= 35.0 else Color(0.18, 0.62, 0.90))
+
+	# Flying mode: hide SURGE & REV cleanly and show ONLY NITRO + 3 big color-coded stunt buttons!
+	var show_air := is_airborne and (not _finish_overlay.visible) and (not _pause_overlay.visible)
+	_stunt_cluster.visible = show_air
+	_surge_btn.visible = not show_air
+	_rev_btn.visible = not show_air
 
 	# SURGE button lights up when nitro >= 35%
 	var surge_ready := nitro_val >= 35.0 and not surge_active
 	_surge_btn.add_theme_stylebox_override("normal", _surge_ready_style if surge_ready else _surge_dim_style)
 	_surge_btn.text = "SURGING!" if surge_active else ("SURGE!" if surge_ready else "SURGE 35%")
-
-	# Airborne stunt buttons appear ONLY while airborne & racing
-	_stunt_cluster.visible = is_airborne and (not _finish_overlay.visible) and (not _pause_overlay.visible)
 
 	# Speed lines scale with speed + Nitro + Surge
 	var line_alpha := clampf((mph - 165.0) / 145.0, 0.0, 0.72)
@@ -1101,6 +1120,27 @@ func get_surge_btn_css_rect() -> Array:
 	var sx := css.x / maxf(1.0, vp.x)
 	var sy := css.y / maxf(1.0, vp.y)
 	return [r.position.x * sx, r.position.y * sy, r.size.x * sx, r.size.y * sy]
+
+
+func _btn_css_rect(btn: Control) -> Array:
+	if btn == null or not btn.is_visible_in_tree():
+		return []
+	var r := btn.get_global_rect()
+	var vp := get_viewport().get_visible_rect().size
+	var css := _css_viewport()
+	var sx := css.x / maxf(1.0, vp.x)
+	var sy := css.y / maxf(1.0, vp.y)
+	return [r.position.x * sx, r.position.y * sy, r.size.x * sx, r.size.y * sy]
+
+func get_hud_button_css_rects() -> Dictionary:
+	return {
+		"nitro": _btn_css_rect(_nitro_btn),
+		"surge": _btn_css_rect(_surge_btn),
+		"rev": _btn_css_rect(_rev_btn),
+		"roll": _btn_css_rect(_barrel_btn),
+		"front_flip": _btn_css_rect(_front_btn),
+		"backflip": _btn_css_rect(_back_btn),
+	}
 
 func _map_x_to_steer(canvas_x: float) -> float:
 	var r := _get_slider_canvas_rect()
@@ -1158,7 +1198,7 @@ func _input(event: InputEvent) -> void:
 			stunt_requested.emit("barrel_roll")
 		elif kc == KEY_E or kc == KEY_W:
 			stunt_requested.emit("front_flip")
-		elif kc == KEY_R or kc == KEY_S:
+		elif kc == KEY_R or kc == KEY_B:
 			stunt_requested.emit("backflip")
 		elif kc == KEY_ESCAPE:
 			pause_toggled.emit()
@@ -1184,7 +1224,8 @@ func _process(dt: float) -> void:
 			steer_value = 0.0
 
 	nitro_held = _nitro_btn_down or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_UP)
-	brake_held = Input.is_key_pressed(KEY_DOWN)
+	rev_held = _rev_btn_down or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+	brake_held = false
 
 	_update_slider_visual()
 
@@ -1277,19 +1318,38 @@ func _apply_responsive_layout() -> void:
 	# Banner cleanly BELOW top progress bar with zero overlap!
 	_banner_panel.position = Vector2((vp.x - _banner_panel.size.x) * 0.5, (st + 92.0) if portrait else (st + 64.0))
 
+	# Detect real CSS mobile viewport so buttons are >= 54-64px tall in REAL iPhone CSS pixels!
+	var css_vp := _css_viewport()
+	var is_mobile_css := minf(css_vp.x, css_vp.y) <= 520.0
+	var css_to_vp_y := vp.y / maxf(1.0, css_vp.y)
+	var btn_h := clampf(58.0 * css_to_vp_y, 64.0, 120.0) if is_mobile_css else 66.0
+	var stunt_h := clampf(56.0 * css_to_vp_y, 62.0, 114.0) if is_mobile_css else 62.0
+	var stunt_w := clampf(168.0 * (vp.x / maxf(1.0, css_vp.x)), 196.0, 320.0) if is_mobile_css else 210.0
+	var btn_font := int(clampf(btn_h * 0.28, 17.0, 28.0))
+	for b in [_rev_btn, _surge_btn, _nitro_btn]:
+		if b != null:
+			b.custom_minimum_size.y = btn_h
+			b.add_theme_font_size_override("font_size", btn_font)
+	for sb_btn in [_barrel_btn, _front_btn, _back_btn]:
+		if sb_btn != null:
+			sb_btn.custom_minimum_size = Vector2(stunt_w, stunt_h)
+			sb_btn.add_theme_font_size_override("font_size", int(clampf(stunt_h * 0.26, 17.0, 26.0)))
+
 	# Bottom-left Slide-to-Steer raised cleanly above Safari URL bar
-	var slider_w := clampf(vp.x * (0.44 if portrait else 0.28), 168.0, 290.0)
-	var slider_h := 82.0 if compact else 92.0
+	var slider_w := clampf(vp.x * (0.42 if portrait else 0.30), 210.0, 390.0)
+	var slider_h := maxf(btn_h * 1.05, 96.0)
 	_left_box.position = Vector2(sl, vp.y - slider_h - sb)
 	_left_box.size = Vector2(slider_w, slider_h)
 
-	# Bottom-right Speedometer + SURGE & NITRO raised cleanly above Safari URL bar
-	var rw := clampf(vp.x * (0.46 if portrait else 0.26), 192.0, 268.0)
-	_right_box.size = Vector2(rw, 130.0)
-	_right_box.position = Vector2(vp.x - rw - sr, vp.y - 132.0 - sb)
+	# Bottom-right Speedometer + Big Color-Coded REV / SURGE / NITRO raised cleanly above Safari URL bar
+	var rw := clampf(vp.x * (0.50 if portrait else 0.38), 280.0, 520.0)
+	var rh := btn_h + 76.0
+	_right_box.size = Vector2(rw, rh)
+	_right_box.position = Vector2(vp.x - rw - sr, vp.y - rh - sb)
 
-	# Airborne Stunt Cluster cleanly above Bottom-Right boost buttons
-	_stunt_cluster.position = Vector2(vp.x - 144.0 - sr, vp.y - 284.0 - sb)
+	# Airborne Stunt Cluster cleanly above Bottom-Right NITRO button (ZERO overlap!)
+	var sc_h := stunt_h * 3.0 + 22.0
+	_stunt_cluster.position = Vector2(vp.x - stunt_w - sr, vp.y - rh - sc_h - sb - 10.0)
 
 	# Main menu TrackGrid columns adapt cleanly to portrait vs landscape
 	var grid: GridContainer = _start_card.find_child("TrackGrid", true, false)
